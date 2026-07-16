@@ -1,4 +1,0 @@
-std_msgs/Header header
-bool velocity_input_fresh
-bool velocity_watchdog_active
-string control_state

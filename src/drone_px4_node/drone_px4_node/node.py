@@ -1,0 +1,282 @@
+"""ROS 2 facade for the PX4 MAVSDK connection."""
+
+from __future__ import annotations
+
+import math
+import threading
+from concurrent.futures import TimeoutError
+from dataclasses import dataclass
+
+import rclpy
+from geometry_msgs.msg import TwistStamped
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.executors import ExternalShutdownException
+from rclpy._rclpy_pybind11 import RCLError
+from sensor_msgs.msg import BatteryState, Imu, NavSatFix, NavSatStatus
+from std_srvs.srv import SetBool, Trigger
+
+from drone_interfaces.msg import VehicleState
+from drone_interfaces.srv import Takeoff
+from mavsdk import telemetry
+
+from .command_store import CommandStore
+from .frame_transform import mavsdk_quaternion_to_ros
+from .mavsdk_connection import MavsdkConnection
+from .offboard_stream import OffboardStream
+
+
+@dataclass
+class Snapshot:
+    connected: bool = False
+    connection_status: str = "starting"
+    armed: bool = False
+    in_air: bool = False
+    landed: bool = True
+    offboard: bool = False
+    flight_mode: str = "UNKNOWN"
+    position: object | None = None
+    position_velocity_ned: object | None = None
+    quaternion: object | None = None
+    euler: object | None = None
+    imu: object | None = None
+    battery: object | None = None
+    gps_info: object | None = None
+
+
+class DronePx4Node(Node):
+    def __init__(self) -> None:
+        super().__init__("drone_px4_node")
+        self.declare_parameter("connection_uri", "udpin://0.0.0.0:14540")
+        self.declare_parameter("command_timeout_s", 0.3)
+        self.declare_parameter("max_speed_m_s", 3.0)
+        self.declare_parameter("max_yaw_rate_rad_s", 1.5)
+        uri = self.get_parameter("connection_uri").get_parameter_value().string_value
+        timeout = self.get_parameter("command_timeout_s").value
+        max_speed = self.get_parameter("max_speed_m_s").value
+        max_yaw = self.get_parameter("max_yaw_rate_rad_s").value
+
+        self._lock = threading.Lock()
+        self._snapshot = Snapshot()
+        self._commands = CommandStore(timeout, max_speed, max_yaw)
+        self._connection = MavsdkConnection(uri, self._on_telemetry, self._on_connection)
+        self._offboard = None
+        self._shutting_down = False
+
+        self.state_pub = self.create_publisher(VehicleState, "/drone/state", 10)
+        self.odom_pub = self.create_publisher(Odometry, "/drone/telemetry/odometry", 10)
+        self.imu_pub = self.create_publisher(Imu, "/drone/telemetry/imu", 10)
+        self.gps_pub = self.create_publisher(NavSatFix, "/drone/telemetry/gps/fix", 10)
+        self.battery_pub = self.create_publisher(BatteryState, "/drone/telemetry/battery", 10)
+        self.cmd_sub = self.create_subscription(TwistStamped, "/drone/cmd_vel", self._on_cmd_vel, 10)
+        self.arm_srv = self.create_service(SetBool, "/drone/control/arm", self._arm)
+        self.takeoff_srv = self.create_service(Takeoff, "/drone/control/takeoff", self._takeoff)
+        self.land_srv = self.create_service(Trigger, "/drone/control/land", self._land)
+        self.offboard_srv = self.create_service(SetBool, "/drone/control/offboard", self._offboard_control)
+        self.create_timer(0.05, self._publish_state)
+        self.create_timer(0.1, self._publish_telemetry)
+
+        self.get_logger().info(f"connecting to PX4 MAVLink via MAVSDK: {uri}")
+        self._connection.start()
+
+    def _on_connection(self, connected: bool, status: str) -> None:
+        if self._shutting_down:
+            return
+        with self._lock:
+            self._snapshot.connected = connected
+            self._snapshot.connection_status = status
+        if connected:
+            self.get_logger().info(status)
+            if self._connection.system and self._offboard is None:
+                self._offboard = OffboardStream(self._connection.system, self._commands, self._get_yaw)
+        else:
+            # The MAVSDK System is replaced after a reconnect; discard the
+            # old Offboard wrapper so the next connection gets a fresh one.
+            self._offboard = None
+            self.get_logger().warning(status)
+
+    def _on_telemetry(self, name: str, value: object) -> None:
+        with self._lock:
+            if name == "armed":
+                self._snapshot.armed = bool(value)
+            elif name == "in_air":
+                self._snapshot.in_air = bool(value)
+                self._snapshot.landed = not bool(value)
+            elif name == "landed_state":
+                self._snapshot.landed = value == telemetry.LandedState.ON_GROUND
+                self._snapshot.in_air = value == telemetry.LandedState.IN_AIR
+            elif name == "flight_mode":
+                self._snapshot.flight_mode = str(value)
+                self._snapshot.offboard = value == telemetry.FlightMode.OFFBOARD
+            elif name == "attitude_quaternion":
+                self._snapshot.quaternion = value
+            elif name == "attitude_euler":
+                self._snapshot.euler = value
+            elif hasattr(self._snapshot, name):
+                setattr(self._snapshot, name, value)
+
+    def _get_yaw(self) -> float:
+        with self._lock:
+            return float(self._snapshot.euler.yaw_deg) if self._snapshot.euler else 0.0
+
+    def _on_cmd_vel(self, message: TwistStamped) -> None:
+        frame = message.header.frame_id or "base_link"
+        accepted, reason = self._commands.update(
+            message.twist.linear.x,
+            message.twist.linear.y,
+            message.twist.linear.z,
+            message.twist.angular.z,
+            frame,
+        )
+        if not accepted:
+            self.get_logger().warning(f"ignored cmd_vel: {reason}")
+
+    def _result(self, future, timeout: float = 5.0):
+        if future is None:
+            return False, "MAVSDK connection is not ready"
+        try:
+            future.result(timeout=timeout)
+            return True, "accepted"
+        except TimeoutError:
+            return False, "MAVSDK command timed out"
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
+    def _arm(self, request, response):
+        if not self._snapshot.connected:
+            response.success = False
+            response.message = "PX4 is not connected"
+            return response
+        if request.data:
+            future = self._connection.submit(self._connection.system.action.arm())
+        else:
+            future = self._connection.submit(self._connection.system.action.disarm())
+        response.success, response.message = self._result(future)
+        return response
+
+    def _takeoff(self, request, response):
+        if not self._snapshot.connected:
+            response.accepted = False
+            response.message = "PX4 is not connected"
+            return response
+        altitude = max(0.5, min(20.0, float(request.altitude_m)))
+        coroutine = self._takeoff_async(altitude)
+        success, message = self._result(self._connection.submit(coroutine), timeout=8.0)
+        response.accepted, response.message = success, message
+        return response
+
+    async def _takeoff_async(self, altitude: float):
+        await self._connection.system.action.set_takeoff_altitude(altitude)
+        await self._connection.system.action.takeoff()
+
+    def _land(self, _request, response):
+        self._commands.clear()
+        future = self._connection.submit(self._land_async())
+        response.success, response.message = self._result(future, timeout=8.0)
+        return response
+
+    async def _land_async(self):
+        if self._offboard:
+            await self._offboard.stop()
+        await self._connection.system.action.land()
+
+    def _offboard_control(self, request, response):
+        if not self._snapshot.connected or self._offboard is None:
+            response.success = False
+            response.message = "PX4 is not connected"
+            return response
+        future = self._connection.submit(self._offboard.start() if request.data else self._offboard.stop())
+        response.success, response.message = self._result(future, timeout=5.0)
+        return response
+
+    def _publish_state(self) -> None:
+        if not rclpy.ok():
+            return
+        with self._lock:
+            snapshot = Snapshot(**self._snapshot.__dict__)
+        message = VehicleState()
+        message.connected = snapshot.connected
+        message.armed = snapshot.armed
+        message.in_air = snapshot.in_air
+        message.landed = snapshot.landed
+        message.offboard = snapshot.offboard
+        message.failsafe = False
+        message.flight_mode = snapshot.flight_mode
+        message.status = snapshot.connection_status
+        message.relative_altitude_m = float(snapshot.position.relative_altitude_m) if snapshot.position else 0.0
+        self.state_pub.publish(message)
+
+    def _publish_telemetry(self) -> None:
+        if not rclpy.ok():
+            return
+        with self._lock:
+            snapshot = Snapshot(**self._snapshot.__dict__)
+        stamp = self.get_clock().now().to_msg()
+        if snapshot.position_velocity_ned:
+            pv = snapshot.position_velocity_ned
+            odom = Odometry()
+            odom.header.stamp = stamp
+            odom.header.frame_id = "odom"
+            odom.child_frame_id = "base_link"
+            odom.pose.pose.position.x = pv.position.east_m
+            odom.pose.pose.position.y = pv.position.north_m
+            odom.pose.pose.position.z = -pv.position.down_m
+            odom.twist.twist.linear.x = pv.velocity.east_m_s
+            odom.twist.twist.linear.y = pv.velocity.north_m_s
+            odom.twist.twist.linear.z = -pv.velocity.down_m_s
+            if snapshot.quaternion:
+                q = mavsdk_quaternion_to_ros(snapshot.quaternion)
+                odom.pose.pose.orientation.w, odom.pose.pose.orientation.x, odom.pose.pose.orientation.y, odom.pose.pose.orientation.z = q
+            self.odom_pub.publish(odom)
+        if snapshot.position:
+            gps = NavSatFix()
+            gps.header.stamp = stamp
+            gps.header.frame_id = "gps"
+            gps.latitude = snapshot.position.latitude_deg
+            gps.longitude = snapshot.position.longitude_deg
+            gps.altitude = snapshot.position.absolute_altitude_m
+            gps.status.status = NavSatStatus.STATUS_FIX if snapshot.gps_info and snapshot.gps_info.fix_type.value >= 2 else NavSatStatus.STATUS_NO_FIX
+            gps.status.service = NavSatStatus.SERVICE_GPS
+            self.gps_pub.publish(gps)
+        if snapshot.imu:
+            raw = snapshot.imu
+            imu = Imu()
+            imu.header.stamp = stamp
+            imu.header.frame_id = "base_link"
+            imu.linear_acceleration.x = raw.acceleration_frd.forward_m_s2
+            imu.linear_acceleration.y = -raw.acceleration_frd.right_m_s2
+            imu.linear_acceleration.z = -raw.acceleration_frd.down_m_s2
+            imu.angular_velocity.x = raw.angular_velocity_frd.forward_rad_s
+            imu.angular_velocity.y = -raw.angular_velocity_frd.right_rad_s
+            imu.angular_velocity.z = -raw.angular_velocity_frd.down_rad_s
+            if snapshot.quaternion:
+                q = mavsdk_quaternion_to_ros(snapshot.quaternion)
+                imu.orientation.w, imu.orientation.x, imu.orientation.y, imu.orientation.z = q
+            self.imu_pub.publish(imu)
+        if snapshot.battery:
+            battery = BatteryState()
+            battery.header.stamp = stamp
+            battery.voltage = snapshot.battery.voltage_v
+            battery.current = snapshot.battery.current_battery_a
+            battery.percentage = snapshot.battery.remaining_percent / 100.0
+            self.battery_pub.publish(battery)
+
+    def destroy_node(self):
+        self._shutting_down = True
+        if self._offboard:
+            self._result(self._connection.submit(self._offboard.stop()), timeout=2.0)
+        self._connection.stop()
+        super().destroy_node()
+
+
+def main(args=None) -> None:
+    rclpy.init(args=args)
+    node = DronePx4Node()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException, RCLError):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()

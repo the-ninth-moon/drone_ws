@@ -1,4 +1,0 @@
-float32 target_altitude   # 目标高度 (m)
----
-bool accepted
-string reason

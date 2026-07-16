@@ -3,6 +3,9 @@ build/
 install/
 log/
 
+# 本地旧实现归档；仅保留在当前工作区，不提交新架构仓库。
+archive/
+
 # Python
 __pycache__/
 *.pyc

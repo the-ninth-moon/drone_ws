@@ -1,0 +1,6 @@
+drone_px4_node:
+  ros__parameters:
+    connection_uri: "serial:///dev/ttyACM0:921600"
+    command_timeout_s: 0.3
+    max_speed_m_s: 1.0
+    max_yaw_rate_rad_s: 0.8

@@ -1,4 +1,0 @@
-string mode  # Unified semantic mode (HOLD, EXTERNAL_CONTROL, MANUAL, etc.)
----
-bool success
-string reason

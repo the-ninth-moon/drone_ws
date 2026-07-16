@@ -1,33 +1,12 @@
-# Robot OS 2 / PX4 Onboard Control System
-## 项目说明
+# Drone ROS 2 Control Stack
 
-基于 PX4 uXRCE-DDS 的机载电脑飞行控制中间件，运行在 ROS 2 Humble / Jetson Orin Nano Super 上。
+这是面向 PX4 机载计算机的 ROS 2 控制系统重构工作区。
 
-### 开发阶段
+当前目标是先建立一个小而稳定的最小闭环：通过 MAVLink/MAVSDK 读取 PX4 遥测、发布
+ROS 2 遥测、执行解锁/起飞/降落、接收速度命令并通过 Offboard 控制飞行。详细设计和
+开发顺序见 [开发指南.md](开发指南.md)。
 
-当前处于 **阶段 7 完成**（CLI 已完成，核心系统可运行），参见[开发指南](./开发指南.md)和[开发日志](./开发日志.md)。
+MAVSDK 集成在唯一的 `drone_px4_node` 中，不需要单独运行 MicroXRCEAgent、MAVROS
+或 MAVLink 代理。上层 CLI、YOPO 和其他程序只使用 `/drone/*` ROS 2 接口。
 
-### 快速构建
-
-```bash
-source /opt/ros/humble/setup.bash
-cd ~/drone_ws
-colcon build --symlink-install
-source install/setup.bash
-```
-
-### 项目结构
-
-```
-src/
-├── drone_interfaces/    # ROS 2 自定义消息/服务/动作 ✅
-├── drone_px4_gateway/   # PX4 DDS 网关 ✅
-├── drone_telemetry/     # 遥测处理 ✅
-├── drone_control/       # 控制核心 ✅
-├── drone_cli/           # 命令行工具 ✅
-├── drone_network/       # 上位机 gRPC 模块（待实现）
-├── drone_bringup/       # Launch 配置（待实现）
-└── drone_sim_tests/     # SITL 验收测试（待实现）
-docs/                    # 设计文档
-deploy/systemd/          # systemd 单元文件
-```
+旧实现已本地归档至 `archive/legacy_2026-07-16/`，不会参与新架构的构建或提交。

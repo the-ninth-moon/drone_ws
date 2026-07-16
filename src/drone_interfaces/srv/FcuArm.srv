@@ -1,5 +1,0 @@
-bool arm        # true=arm, false=disarm
-bool force      # 强制 disarm（仅限本地 safety 来源）
----
-bool success
-string reason

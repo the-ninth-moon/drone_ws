@@ -1,0 +1,4 @@
+float32 altitude_m
+---
+bool accepted
+string message

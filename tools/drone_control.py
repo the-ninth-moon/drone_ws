@@ -1,372 +1,204 @@
 #!/usr/bin/env python3
-"""
-PX4 无人机交互控制台
+"""Single-command PX4 keyboard controller.
 
-实时显示：姿态/速度/位置/高度/模式/解锁状态
-键盘控制：O 进入 Offboard | WASD 水平移动 | Q/E 偏航 | R/F 上升/下降 |
-T 起飞 | H 悬停 | L 降落 | 空格 零速 | ESC 退出
+The script waits for PX4, then lets the operator start the flight with ``T``.
+It talks to the project's ROS 2 facade only; MAVLink remains owned by
+``drone_px4_node``.
 """
 
-import sys
-import time
-import math
-import threading
+from __future__ import annotations
+
+import argparse
 import select
+import sys
 import termios
+import time
 import tty
 
 import rclpy
+from geometry_msgs.msg import TwistStamped
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
-from drone_interfaces.msg import VehicleState, VelocityCommand
-from drone_interfaces.srv import Arm, SetFlightMode, ReturnToLaunch
-from drone_interfaces.action import Takeoff, Land
-from rclpy.action import ActionClient
-from sensor_msgs.msg import Imu
-from nav_msgs.msg import Odometry
+from std_srvs.srv import SetBool, Trigger
+
+from drone_interfaces.msg import VehicleState
+from drone_interfaces.srv import Takeoff
 
 
-# ── Terminal keyboard input ──
+class DroneControl(Node):
+    def __init__(self, speed: float, yaw_rate: float):
+        super().__init__("drone_control")
+        self.speed = speed
+        self.yaw_rate = yaw_rate
+        self.state: VehicleState | None = None
+        self.publisher = self.create_publisher(TwistStamped, "/drone/cmd_vel", 10)
+        self.create_subscription(VehicleState, "/drone/state", self._on_state, 10)
 
-def get_key():
-    """Non-blocking read of a single keypress. Returns None if no key pressed."""
-    if select.select([sys.stdin], [], [], 0.0)[0]:
-        return sys.stdin.read(1)
-    return None
+    def _on_state(self, message: VehicleState) -> None:
+        self.state = message
 
+    def _call(self, service_type, name: str, request, timeout: float = 10.0):
+        client = self.create_client(service_type, name)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and rclpy.ok():
+            if client.wait_for_service(timeout_sec=0.5):
+                break
+            rclpy.spin_once(self, timeout_sec=0.05)
+        else:
+            raise RuntimeError(f"service unavailable: {name}")
 
-# ── ROS Node ──
-
-class DroneTerminal(Node):
-    def __init__(self):
-        super().__init__("drone_terminal")
-
-        # ── State ──
-        self.attitude = (0.0, 0.0, 0.0)  # roll, pitch, yaw (deg)
-        self.angular_vel = (0.0, 0.0, 0.0)
-        self.linear_accel = (0.0, 0.0, 0.0)
-        self.position = (0.0, 0.0, 0.0)  # x, y, z (ENU, m)
-        self.velocity = (0.0, 0.0, 0.0)
-        self.altitude = 0.0
-        self.armed = False
-        self.landed = True
-        self.flight_mode = "N/A"
-        self.connected = False
-
-        self.target_vx = 0.0
-        self.target_vy = 0.0
-        self.target_vz = 0.0
-        self.target_yaw = 0.0
-        self.velocity_enabled = False
-        self.running = True
-
-        # ── Subscribers ──
-        self.create_subscription(Odometry, "/drone/telemetry/local_odometry",
-            self._on_odom, qos_profile_sensor_data)
-        self.create_subscription(Imu, "/drone/telemetry/imu",
-            self._on_imu, qos_profile_sensor_data)
-        self.create_subscription(VehicleState, "/drone/telemetry/vehicle_state",
-            self._on_state, 1)
-
-        # ── Service clients ──
-        self.arm_cli = self.create_client(Arm, "/drone/control/arm")
-        self.mode_cli = self.create_client(SetFlightMode, "/drone/control/set_flight_mode")
-        self.rtl_cli = self.create_client(ReturnToLaunch, "/drone/control/return_to_launch")
-
-        # ── Action clients ──
-        self.takeoff_cli = ActionClient(self, Takeoff, "/drone/control/takeoff")
-        self.land_cli = ActionClient(self, Land, "/drone/control/land")
-
-        # ── Publisher ──
-        self.vel_pub = self.create_publisher(VelocityCommand, "/drone/control/velocity_command", 1)
-
-    # ── Callbacks ──
-
-    def _on_odom(self, msg: Odometry):
-        p = msg.pose.pose.position
-        v = msg.twist.twist.linear
-        self.position = (p.x, p.y, p.z)
-        self.altitude = p.z
-        self.velocity = (v.x, v.y, v.z)
-
-    def _on_imu(self, msg: Imu):
-        q = msg.orientation
-        # Quaternion → Euler (roll, pitch, yaw)
-        siny = 2.0 * (q.w * q.z + q.x * q.y)
-        cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
-        yaw = math.atan2(siny, cosy)
-        roll = math.atan2(2.0 * (q.w * q.x + q.y * q.z),
-                          1.0 - 2.0 * (q.x * q.x + q.y * q.y))
-        pitch = math.asin(2.0 * (q.w * q.y - q.z * q.x))
-        self.attitude = (math.degrees(roll), math.degrees(pitch), math.degrees(yaw))
-        self.angular_vel = (msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z)
-
-    def _on_state(self, msg: VehicleState):
-        self.armed = msg.armed
-        self.landed = msg.landed_state == msg.LANDED_ON_GROUND
-        self.flight_mode = msg.flight_mode
-        self.connected = msg.connected
-
-    # ── Commands ──
-
-    def cmd_arm(self):
-        if not self.arm_cli.wait_for_service(timeout_sec=2.0):
-            print("[ARM] Arm service unavailable")
-            return False
-        req = Arm.Request()
-        req.arm = True
-        req.force = False
-        future = self.arm_cli.call_async(req)
-        rclpy.spin_until_future_complete(self, future, timeout_sec=10.0)
-        return future.done() and future.result() is not None and future.result().success
-
-    def cmd_set_mode(self, mode):
-        if not self.mode_cli.wait_for_service(timeout_sec=2.0):
-            print("[MODE] SetFlightMode service unavailable")
-            return False
-        req = SetFlightMode.Request()
-        req.mode = mode
-        future = self.mode_cli.call_async(req)
-        rclpy.spin_until_future_complete(self, future, timeout_sec=5.0)
+        future = client.call_async(request)
+        deadline = time.monotonic() + timeout
+        while not future.done() and time.monotonic() < deadline and rclpy.ok():
+            rclpy.spin_once(self, timeout_sec=0.05)
         if not future.done() or future.result() is None:
-            print(f"[MODE] {mode} timed out")
-            return False
-        response = future.result()
-        if not response.success:
-            print(f"[MODE] {mode} rejected: {response.reason}")
-            return False
-        print(f"[MODE] {response.reason}")
-        return True
+            raise RuntimeError(f"service timed out: {name}")
+        return future.result()
 
-    def stop_velocity(self):
-        self.target_vx = self.target_vy = self.target_vz = self.target_yaw = 0.0
-        for _ in range(5):
-            self.send_velocity(0.0, 0.0, 0.0, 0.0)
-            time.sleep(0.05)
-
-    def cmd_enable_velocity_control(self):
-        if not self.armed or self.landed:
-            print("[OFFBOARD] Take off before enabling velocity control")
-            return False
-        self.stop_velocity()
-        self.velocity_enabled = False
-        if not self.cmd_set_mode("EXTERNAL_CONTROL"):
-            return False
-
-        deadline = time.monotonic() + 6.0
-        while time.monotonic() < deadline:
+    def wait_state(self, predicate, label: str, timeout: float = 30.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and rclpy.ok():
+            if self.state is not None and predicate(self.state):
+                return
             rclpy.spin_once(self, timeout_sec=0.1)
-            if self.flight_mode == "OFFBOARD":
-                self.velocity_enabled = True
-                print("[OFFBOARD] Active. Motion keys are enabled.")
-                return True
+        raise RuntimeError(f"state timeout: {label}")
 
-        print("[OFFBOARD] PX4 did not confirm OFFBOARD mode")
-        self.cmd_set_mode("HOLD")
-        return False
+    def publish_key(self, key: str) -> None:
+        message = TwistStamped()
+        message.header.stamp = self.get_clock().now().to_msg()
+        message.header.frame_id = "base_link"
+        if key == "w":
+            message.twist.linear.x = self.speed
+        elif key == "s":
+            message.twist.linear.x = -self.speed
+        elif key == "a":
+            message.twist.linear.y = self.speed
+        elif key == "d":
+            message.twist.linear.y = -self.speed
+        elif key == "q":
+            message.twist.angular.z = self.yaw_rate
+        elif key == "e":
+            message.twist.angular.z = -self.yaw_rate
+        elif key == "u":
+            message.twist.linear.z = self.speed
+        elif key == "i":
+            message.twist.linear.z = -self.speed
+        self.publisher.publish(message)
 
-    def cmd_hold(self):
-        self.velocity_enabled = False
-        self.stop_velocity()
-        return self.cmd_set_mode("HOLD")
+    def arm(self, enabled: bool) -> None:
+        request = SetBool.Request()
+        request.data = enabled
+        result = self._call(SetBool, "/drone/control/arm", request)
+        if not result.success:
+            raise RuntimeError(result.message)
 
-    def cmd_takeoff(self, altitude=3.0):
-        if not self.takeoff_cli.wait_for_server(timeout_sec=3.0):
-            return False
-        goal = Takeoff.Goal()
-        goal.target_altitude = altitude
-        goal.timeout.sec = 45
-        future = self.takeoff_cli.send_goal_async(goal)
-        rclpy.spin_until_future_complete(self, future, timeout_sec=5.0)
-        if not future.done():
-            return False
-        gh = future.result()
-        if not gh.accepted:
-            return False
-        result_future = gh.get_result_async()
-        while rclpy.ok() and not result_future.done():
-            rclpy.spin_once(self, timeout_sec=0.1)
-        return result_future.result().result.success
+    def takeoff(self, altitude: float) -> None:
+        request = Takeoff.Request()
+        request.altitude_m = altitude
+        result = self._call(Takeoff, "/drone/control/takeoff", request, timeout=15.0)
+        if not result.accepted:
+            raise RuntimeError(result.message)
 
-    def cmd_land(self):
-        if not self.land_cli.wait_for_server(timeout_sec=3.0):
-            return False
-        goal = Land.Goal()
-        goal.timeout.sec = 60
-        future = self.land_cli.send_goal_async(goal)
-        rclpy.spin_until_future_complete(self, future, timeout_sec=5.0)
-        if not future.done():
-            return False
-        gh = future.result()
-        if not gh.accepted:
-            return False
-        result_future = gh.get_result_async()
-        while rclpy.ok() and not result_future.done():
-            rclpy.spin_once(self, timeout_sec=0.1)
-        return result_future.result().result.success
+    def set_offboard(self, enabled: bool) -> None:
+        request = SetBool.Request()
+        request.data = enabled
+        result = self._call(SetBool, "/drone/control/offboard", request)
+        if not result.success:
+            raise RuntimeError(result.message)
 
-    def send_velocity(self, vx, vy, vz, yaw_rate):
-        msg = VelocityCommand()
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = "base_link"
-        msg.twist.linear.x = float(vx)
-        msg.twist.linear.y = float(vy)
-        msg.twist.linear.z = float(vz)
-        msg.twist.angular.z = float(yaw_rate)
-        msg.valid_for.sec = 0
-        msg.valid_for.nanosec = 300_000_000
-        self.vel_pub.publish(msg)
-
-    def set_velocity_target(self, vx, vy, vz, yaw_rate):
-        if not self.velocity_enabled:
-            print("[VELOCITY] Press O and wait for OFFBOARD before moving")
-            return False
-        self.target_vx = float(vx)
-        self.target_vy = float(vy)
-        self.target_vz = float(vz)
-        self.target_yaw = float(yaw_rate)
-        return True
+    def land(self) -> None:
+        result = self._call(Trigger, "/drone/control/land", Trigger.Request(), timeout=15.0)
+        if not result.success:
+            raise RuntimeError(result.message)
 
 
-# ── Display ──
-
-def render(node: DroneTerminal):
-    """Clear screen and render HUD."""
-    sys.stdout.write("\033[2J\033[H")  # clear screen, cursor home
-
-    r, p, y = node.attitude
-    vx, vy, vz = node.velocity
-    ax, ay, az = node.angular_vel
-    px, py, pz = node.position
-
-    landed_str = "ON_GROUND" if node.landed else "IN_AIR"
-    armed_str = "ARMED" if node.armed else "DISARMED"
-    conn_str = "✓" if node.connected else "✗"
-
-    print(f"╔══════════════════════════════════════════════════════════╗")
-    print(f"║  PX4 Drone Control Terminal                              ║")
-    print(f"╠══════════════════════════════════════════════════════════╣")
-    print(f"║  Connected: {conn_str}  │  Mode: {node.flight_mode:<14}  │  {armed_str:<10}  │  {landed_str:<12} ║")
-    print(f"╠══════════════════════════════════════════════════════════╣")
-    print(f"║  Attitude (deg)   │  Roll: {r:+7.1f}  Pitch: {p:+7.1f}  Yaw: {y:+7.1f}  ║")
-    print(f"║  Angular Vel (r/s)│  X: {ax:+7.2f}  Y: {ay:+7.2f}  Z: {az:+7.2f}  ║")
-    print(f"║  Position (ENU m) │  X: {px:+7.2f}  Y: {py:+7.2f}  Z: {pz:+7.2f}  ║")
-    print(f"║  Velocity (m/s)   │  Vx:{vx:+7.2f}  Vy:{vy:+7.2f}  Vz:{vz:+7.2f}  ║")
-    print(f"╠══════════════════════════════════════════════════════════╣")
-    print(f"║  Target:  Vx:{node.target_vx:+5.1f}  Vy:{node.target_vy:+5.1f}  Vz:{node.target_vz:+5.1f}  Yaw:{node.target_yaw:+5.1f}  ║")
-    print(f"╠══════════════════════════════════════════════════════════╣")
-    control = "OFFBOARD ACTIVE" if node.velocity_enabled else "VELOCITY LOCKED"
-    print(f"║  Velocity: {control:<43}║")
-    print(f"║  O: Offboard │ W/S: fwd/back │ A/D: left/right │ Q/E: yaw ║")
-    print(f"║  R/F: up/down │ H/SPACE: hold │ T: takeoff │ L: land      ║")
-    print(f"╚══════════════════════════════════════════════════════════╝")
+def wait_connection(node: DroneControl) -> None:
+    print("等待 PX4 MAVLink 连接...", flush=True)
+    node.wait_state(lambda state: state.connected, "connected")
 
 
-# ── Main ──
+def start_flight(node: DroneControl, altitude: float) -> None:
+    if node.state is None or not node.state.armed:
+        node.arm(True)
+    print(f"起飞至 {altitude:.1f} m（再次按 T 可重试）...", flush=True)
+    node.takeoff(altitude)
+    node.wait_state(lambda state: state.in_air, "in_air", timeout=40.0)
+    # PX4 may report the takeoff transition as in-air before the vehicle has
+    # actually climbed.  Switching to Offboard immediately can then leave the
+    # motors spinning at zero velocity on the ground.  Wait for real altitude.
+    climb_threshold = max(0.5, min(altitude * 0.5, altitude - 0.2))
+    node.wait_state(
+        lambda state: state.relative_altitude_m >= climb_threshold,
+        f"altitude >= {climb_threshold:.1f} m",
+        timeout=40.0,
+    )
+    node.set_offboard(True)
+    print("已进入 Offboard，开始 WASD 控制。", flush=True)
 
-def main():
+
+def shutdown(node: DroneControl) -> None:
+    node.publish_key("x")
+    state = node.state
+    if state is None or not state.connected:
+        return
+    if state.in_air:
+        print("正在自动降落...", flush=True)
+        try:
+            node.land()
+            node.wait_state(lambda current: current.landed, "landed", timeout=45.0)
+            print("已降落。", flush=True)
+        except RuntimeError as exc:
+            print(f"自动降落失败: {exc}", file=sys.stderr, flush=True)
+    if node.state is not None and node.state.armed:
+        try:
+            node.arm(False)
+            print("已上锁。", flush=True)
+        except RuntimeError as exc:
+            print(f"自动上锁失败: {exc}", file=sys.stderr, flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="自动起飞/降落的 PX4 WASD 控制器")
+    parser.add_argument("--altitude", type=float, default=2.0)
+    parser.add_argument("--speed", type=float, default=0.5)
+    parser.add_argument("--yaw-rate", type=float, default=0.5)
+    args = parser.parse_args()
+    if not sys.stdin.isatty():
+        print("drone_control 需要在交互式终端中运行", file=sys.stderr)
+        return 2
+
     rclpy.init()
-    node = DroneTerminal()
-
-    # Save terminal settings and set raw mode
+    node = DroneControl(args.speed, args.yaw_rate)
     old_settings = termios.tcgetattr(sys.stdin)
-    tty.setraw(sys.stdin)
-
-    # Velocity publisher thread
-    def vel_loop():
-        rate = node.create_rate(20.0)
-        while node.running and rclpy.ok():
-            if node.velocity_enabled:
-                node.send_velocity(node.target_vx, node.target_vy,
-                                   node.target_vz, node.target_yaw)
-            rate.sleep()
-
-    vel_thread = threading.Thread(target=vel_loop, daemon=True)
-    vel_thread.start()
-
-    speed = 0.5      # m/s, conservative for an interactive terminal
-    yaw_speed = 0.3  # rad/s
-
     try:
-        print("Starting terminal...")
-        while node.running and rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=0.05)
-            render(node)
-
-            key = get_key()
-            if key is None:
-                time.sleep(0.05)
-                continue
-
-            # ── WASDQE + R/F ──
-            if key == 'w' or key == 'W':
-                node.set_velocity_target(speed, 0.0, 0.0, 0.0)
-            elif key == 's' or key == 'S':
-                node.set_velocity_target(-speed, 0.0, 0.0, 0.0)
-            elif key == 'a' or key == 'A':
-                node.set_velocity_target(0.0, speed, 0.0, 0.0)
-            elif key == 'd' or key == 'D':
-                node.set_velocity_target(0.0, -speed, 0.0, 0.0)
-            elif key == 'q' or key == 'Q':
-                node.set_velocity_target(0.0, 0.0, 0.0, yaw_speed)
-            elif key == 'e' or key == 'E':
-                node.set_velocity_target(0.0, 0.0, 0.0, -yaw_speed)
-            elif key == 'r' or key == 'R':
-                node.set_velocity_target(0.0, 0.0, speed, 0.0)
-            elif key == 'f' or key == 'F':
-                node.set_velocity_target(0.0, 0.0, -speed, 0.0)
-            elif key == ' ' or key == 'h' or key == 'H':
-                node.cmd_hold()
-
-            # ── Enable Offboard ──
-            elif key == 'o' or key == 'O':
-                print("\n[OFFBOARD] Starting zero-setpoint pre-send...")
-                node.cmd_enable_velocity_control()
-
-            # ── Takeoff ──
-            elif key == 't' or key == 'T':
-                print("\n[TAKEOFF] Arming + taking off to 3m...")
-                if node.cmd_arm():
-                    print("[TAKEOFF] Armed. Waiting for takeoff...")
-                    if node.cmd_takeoff(3.0):
-                        print("[TAKEOFF] Done! Press O before using motion keys.")
-                    else:
-                        print("[TAKEOFF] Failed!")
-                else:
-                    print("[TAKEOFF] Arm failed!")
-
-            # ── Land ──
-            elif key == 'l' or key == 'L':
-                if node.velocity_enabled:
-                    node.cmd_hold()
-                print("\n[LAND] Landing...")
-                if node.cmd_land():
-                    print("[LAND] Done!")
-                else:
-                    print("[LAND] Failed!")
-
-            # ── Quit ──
-            elif ord(key) == 27:  # ESC
-                print("\n[QUIT]")
+        wait_connection(node)
+        print("按 T 起飞；W/S 前后  A/D 左右  U/I 升降  Q/E 旋转  L 降落", flush=True)
+        tty.setcbreak(sys.stdin.fileno())
+        flight_active = False
+        while rclpy.ok():
+            ready, _, _ = select.select([sys.stdin], [], [], 0.05)
+            key = sys.stdin.read(1).lower() if ready else "x"
+            if key in ("\x03", "l"):
                 break
-
-            # Ctrl+C
-            elif ord(key) == 3:
-                print("\n[QUIT]")
-                break
-
-    except KeyboardInterrupt:
-        pass
+            if key == "t" and not flight_active:
+                try:
+                    start_flight(node, args.altitude)
+                    flight_active = True
+                except RuntimeError as exc:
+                    print(f"起飞失败: {exc}", file=sys.stderr, flush=True)
+            elif flight_active:
+                node.publish_key(key)
+            rclpy.spin_once(node, timeout_sec=0.0)
+        return 0
+    except (KeyboardInterrupt, RuntimeError) as exc:
+        if not isinstance(exc, KeyboardInterrupt):
+            print(f"控制流程失败: {exc}", file=sys.stderr, flush=True)
+        return 1
     finally:
-        node.running = False
-        node.velocity_enabled = False
-        node.stop_velocity()
-        # Restore terminal
         termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old_settings)
-        print("\nTerminal restored. Goodbye.")
+        shutdown(node)
         node.destroy_node()
         rclpy.shutdown()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
