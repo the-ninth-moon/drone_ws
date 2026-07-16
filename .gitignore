@@ -1,0 +1,45 @@
+# colcon 构建产物
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 编译生成
+*.o
+*.obj
+*.a
+*.so
+
+# 环境
+.env
+*.log
+
+# colcon
+symlink_install_manifest.txt
+
+# grpc 生成代码
+*_pb2.py
+*_pb2_grpc.py
+*.pb.h
+*.pb.cc
+
+# 安全
+*.pem
+*.key
+*.crt
+token.txt
+secrets.yaml
+secrets/
+*.env

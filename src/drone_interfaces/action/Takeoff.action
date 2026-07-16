@@ -1,0 +1,12 @@
+# Takeoff action
+string lease_id
+float32 target_altitude
+builtin_interfaces/Duration timeout
+---
+# Result
+bool success
+string reason
+---
+# Feedback
+float32 current_altitude
+string phase

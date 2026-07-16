@@ -1,0 +1,11 @@
+# Land action
+string lease_id
+builtin_interfaces/Duration timeout
+---
+# Result
+bool success
+string reason
+---
+# Feedback
+float32 current_altitude
+uint8 landed_state

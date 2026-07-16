@@ -1,0 +1,4 @@
+string mode     # 语义模式: HOLD, EXTERNAL_CONTROL, MANUAL
+---
+bool success
+string reason

@@ -1,0 +1,6 @@
+string lease_id
+bool arm  # true=arm, false=disarm
+bool force  # default false, forced disarm prohibited for remote clients
+---
+bool success
+string reason
