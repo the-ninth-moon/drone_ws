@@ -1,4 +1,4 @@
-"""CLI command implementations — lease is auto-managed transparently."""
+"""CLI command implementations for trusted local control."""
 
 import sys
 import time
@@ -14,13 +14,11 @@ from rclpy.action import ActionClient
 from sensor_msgs.msg import Imu, NavSatFix
 
 from .formatter import print_status, print_result, print_telemetry, print_action_feedback
-from .lease_manager import LeaseManager
 
 
 class DroneCLI(Node):
     def __init__(self):
         super().__init__("drone_cli")
-        self.lease = LeaseManager(self)
         self.json_mode = False
 
         self.arm_client = self.create_client(Arm, "/drone/control/arm")
@@ -29,18 +27,6 @@ class DroneCLI(Node):
         self.takeoff_client = ActionClient(self, Takeoff, "/drone/control/takeoff")
         self.land_client = ActionClient(self, Land, "/drone/control/land")
         self.vel_pub = self.create_publisher(VelocityCommand, "/drone/control/velocity_command", 1)
-
-    def _with_lease(self, fn):
-        """Wrap a function with auto-lease acquire+release."""
-        try:
-            lid = self.lease.acquire()
-        except RuntimeError as e:
-            print_result({"error": str(e)}, self.json_mode)
-            return
-        try:
-            fn(lid)
-        finally:
-            self.lease.release()
 
     # ── status ──
     def cmd_status(self, _args):
@@ -65,8 +51,6 @@ class DroneCLI(Node):
             "position_valid": vs.position_valid if vs else False,
             "system_status": vs.system_status if vs else "N/A",
             "control_state": cs.control_state if cs else "N/A",
-            "has_active_lease": cs.has_active_lease if cs else False,
-            "active_requester": cs.active_requester if cs else "N/A",
         }, self.json_mode)
 
     # ── telemetry ──
@@ -91,13 +75,9 @@ class DroneCLI(Node):
             pass
         self.destroy_subscription(sub)
 
-    # ── release (clear stuck leases) ──
-    def cmd_release(self, _args):
-        print_result({"error": "Refusing to preempt another controller. Wait for lease expiry."}, self.json_mode)
-
     # ── arm ──
     def cmd_arm(self, _args):
-        def do_arm(lid):
+        def do_arm():
             vehicle_state = None
             def state_cb(msg):
                 nonlocal vehicle_state
@@ -107,7 +87,7 @@ class DroneCLI(Node):
             if not self.arm_client.wait_for_service(timeout_sec=2.0):
                 self.destroy_subscription(state_sub)
                 print_result({"error": "Arm service not available"}, self.json_mode); return
-            req = Arm.Request(); req.lease_id = lid; req.arm = True; req.force = False
+            req = Arm.Request(); req.arm = True; req.force = False
             future = self.arm_client.call_async(req)
             rclpy.spin_until_future_complete(self, future, timeout_sec=10.0)
             if future.done():
@@ -128,14 +108,14 @@ class DroneCLI(Node):
             else:
                 print_result({"error": "Arm timed out. Check drone status to verify."}, self.json_mode)
             self.destroy_subscription(state_sub)
-        self._with_lease(do_arm)
+        do_arm()
 
     # ── disarm ──
     def cmd_disarm(self, _args):
-        def do_disarm(lid):
+        def do_disarm():
             if not self.arm_client.wait_for_service(timeout_sec=2.0):
                 print_result({"error": "Arm service not available"}, self.json_mode); return
-            req = Arm.Request(); req.lease_id = lid; req.arm = False; req.force = False
+            req = Arm.Request(); req.arm = False; req.force = False
             future = self.arm_client.call_async(req)
             rclpy.spin_until_future_complete(self, future, timeout_sec=5.0)
             if future.done():
@@ -143,14 +123,14 @@ class DroneCLI(Node):
                 print_result({"success": r.success, "reason": r.reason}, self.json_mode)
             else:
                 print_result({"error": "Disarm timed out"}, self.json_mode)
-        self._with_lease(do_disarm)
+        do_disarm()
 
     # ── mode ──
     def cmd_set_mode(self, args):
-        def do_mode(lid):
+        def do_mode():
             if not self.mode_client.wait_for_service(timeout_sec=2.0):
                 print_result({"error": "SetFlightMode not available"}, self.json_mode); return
-            req = SetFlightMode.Request(); req.lease_id = lid; req.mode = args.mode
+            req = SetFlightMode.Request(); req.mode = args.mode
             future = self.mode_client.call_async(req)
             rclpy.spin_until_future_complete(self, future, timeout_sec=5.0)
             if future.done():
@@ -158,14 +138,14 @@ class DroneCLI(Node):
                 print_result({"success": r.success, "reason": r.reason}, self.json_mode)
             else:
                 print_result({"error": "SetFlightMode timed out"}, self.json_mode)
-        self._with_lease(do_mode)
+        do_mode()
 
     # ── rtl ──
     def cmd_rtl(self, _args):
-        def do_rtl(lid):
+        def do_rtl():
             if not self.rtl_client.wait_for_service(timeout_sec=2.0):
                 print_result({"error": "RTL not available"}, self.json_mode); return
-            req = ReturnToLaunch.Request(); req.lease_id = lid
+            req = ReturnToLaunch.Request()
             future = self.rtl_client.call_async(req)
             rclpy.spin_until_future_complete(self, future, timeout_sec=10.0)
             if future.done():
@@ -173,14 +153,14 @@ class DroneCLI(Node):
                 print_result({"accepted": r.accepted, "reason": r.reason}, self.json_mode)
             else:
                 print_result({"error": "RTL timed out"}, self.json_mode)
-        self._with_lease(do_rtl)
+        do_rtl()
 
     # ── takeoff ──
     def cmd_takeoff(self, args):
-        def do_takeoff(lid):
+        def do_takeoff():
             if not self.takeoff_client.wait_for_server(timeout_sec=3.0):
                 print_result({"error": "Takeoff server not available"}, self.json_mode); return
-            goal = Takeoff.Goal(); goal.lease_id = lid
+            goal = Takeoff.Goal()
             goal.target_altitude = args.altitude; goal.timeout.sec = args.timeout
             print(f"Takeoff: target={args.altitude}m, timeout={args.timeout}s")
 
@@ -204,14 +184,14 @@ class DroneCLI(Node):
                     print_result({"success": r.success, "reason": r.reason}, self.json_mode)
                     return
             print_result({"error": "Takeoff timed out"}, self.json_mode)
-        self._with_lease(do_takeoff)
+        do_takeoff()
 
     # ── land ──
     def cmd_land(self, args):
-        def do_land(lid):
+        def do_land():
             if not self.land_client.wait_for_server(timeout_sec=3.0):
                 print_result({"error": "Land server not available"}, self.json_mode); return
-            goal = Land.Goal(); goal.lease_id = lid; goal.timeout.sec = args.timeout
+            goal = Land.Goal(); goal.timeout.sec = args.timeout
             print(f"Land: timeout={args.timeout}s")
 
             def fb_cb(fb_msg):
@@ -234,12 +214,12 @@ class DroneCLI(Node):
                     print_result({"success": r.success, "reason": r.reason}, self.json_mode)
                     return
             print_result({"error": "Land timed out"}, self.json_mode)
-        self._with_lease(do_land)
+        do_land()
 
     # ── velocity ──
     def cmd_velocity(self, args):
-        def do_vel(lid):
-            seq = 0; stop = [False]
+        def do_vel():
+            stop = [False]
             def on_sigint(sig, frame): stop[0] = True
             old = signal.signal(signal.SIGINT, on_sigint)
             print(f"Velocity: vx={args.vx} vy={args.vy} vz={args.vz} yaw={args.yaw_rate} "
@@ -251,17 +231,17 @@ class DroneCLI(Node):
                         break
                     msg = VelocityCommand()
                     msg.header.stamp = self.get_clock().now().to_msg()
-                    msg.header.frame_id = args.frame; msg.lease_id = lid; msg.sequence = seq
+                    msg.header.frame_id = args.frame
                     msg.twist.linear.x = float(args.vx); msg.twist.linear.y = float(args.vy)
                     msg.twist.linear.z = float(args.vz); msg.twist.angular.z = float(args.yaw_rate)
                     msg.valid_for.sec = 0; msg.valid_for.nanosec = 250_000_000
-                    seq += 1; self.vel_pub.publish(msg); rate.sleep()
+                    self.vel_pub.publish(msg); rate.sleep()
             finally:
                 signal.signal(signal.SIGINT, old)
                 zero = VelocityCommand()
                 zero.header.stamp = self.get_clock().now().to_msg()
-                zero.header.frame_id = args.frame; zero.lease_id = lid; zero.sequence = seq + 1
+                zero.header.frame_id = args.frame
                 zero.valid_for.sec = 0; zero.valid_for.nanosec = 300_000_000
                 for _ in range(5): self.vel_pub.publish(zero); time.sleep(0.05)
                 print("\nVelocity stopped")
-        self._with_lease(do_vel)
+        do_vel()

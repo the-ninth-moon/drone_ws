@@ -1,4 +1,0 @@
-string lease_id
----
-bool released
-string reason

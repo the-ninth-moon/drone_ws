@@ -17,9 +17,6 @@ find_package(nav_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 
-# libuuid
-find_library(UUID_LIBRARY uuid REQUIRED)
-
 # ── Library: flight_state_machine (ROS-independent) ──
 add_library(flight_state_machine SHARED
   src/flight_state_machine.cpp
@@ -48,16 +45,6 @@ target_include_directories(velocity_controller PUBLIC
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
 )
 
-# ── Library: command_arbiter (uses libuuid, no ROS deps) ──
-add_library(command_arbiter SHARED
-  src/command_arbiter.cpp
-)
-target_include_directories(command_arbiter PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
-)
-target_link_libraries(command_arbiter ${UUID_LIBRARY})
-
 # ── Library: fcu_command_client ──
 add_library(fcu_command_client SHARED
   src/fcu_command_client.cpp
@@ -78,7 +65,7 @@ target_include_directories(takeoff_action_server PUBLIC
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
 )
 target_link_libraries(takeoff_action_server
-  flight_state_machine safety_guard command_arbiter fcu_command_client ${UUID_LIBRARY})
+  flight_state_machine safety_guard fcu_command_client)
 ament_target_dependencies(takeoff_action_server rclcpp rclcpp_action drone_interfaces)
 
 # ── Library: land_action_server ──
@@ -90,7 +77,7 @@ target_include_directories(land_action_server PUBLIC
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
 )
 target_link_libraries(land_action_server
-  flight_state_machine safety_guard command_arbiter fcu_command_client ${UUID_LIBRARY})
+  flight_state_machine safety_guard fcu_command_client)
 ament_target_dependencies(land_action_server rclcpp rclcpp_action drone_interfaces)
 
 # ── Main executable ──
@@ -107,9 +94,7 @@ target_link_libraries(control_node
   velocity_controller
   takeoff_action_server
   land_action_server
-  command_arbiter
   fcu_command_client
-  ${UUID_LIBRARY}
 )
 ament_target_dependencies(control_node rclcpp rclcpp_action drone_interfaces nav_msgs std_msgs builtin_interfaces)
 
@@ -117,7 +102,7 @@ ament_target_dependencies(control_node rclcpp rclcpp_action drone_interfaces nav
 install(TARGETS
   flight_state_machine safety_guard velocity_controller
   takeoff_action_server land_action_server
-  command_arbiter fcu_command_client control_node
+  fcu_command_client control_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME}
@@ -132,10 +117,6 @@ if(BUILD_TESTING)
   target_include_directories(test_flight_state_machine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(test_flight_state_machine flight_state_machine)
 
-  ament_add_gtest(test_command_arbiter test/test_command_arbiter.cpp)
-  target_include_directories(test_command_arbiter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-  target_link_libraries(test_command_arbiter command_arbiter ${UUID_LIBRARY})
-
   ament_add_gtest(test_velocity_controller test/test_velocity_controller.cpp)
   target_include_directories(test_velocity_controller PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(test_velocity_controller velocity_controller)
@@ -146,5 +127,5 @@ if(BUILD_TESTING)
 endif()
 
 ament_export_include_directories(include/${PROJECT_NAME})
-ament_export_libraries(flight_state_machine safety_guard command_arbiter fcu_command_client)
+ament_export_libraries(flight_state_machine safety_guard fcu_command_client)
 ament_package()

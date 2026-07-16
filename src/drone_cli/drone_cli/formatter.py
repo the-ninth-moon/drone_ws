@@ -32,8 +32,6 @@ def print_status(data: dict, json_mode: bool = False):
     print(f"  Pos Valid:   {data.get('position_valid', 'N/A')}")
     print(f"  Sys Status:  {data.get('system_status', 'N/A')}")
     print(f"  Control:     {data.get('control_state', 'N/A')}")
-    if data.get('has_active_lease'):
-        print(f"  Lease:       {data.get('active_requester', 'N/A')} (pri={data.get('active_priority', 'N/A')})")
 
 
 def print_telemetry(data: dict, json_mode: bool = False):

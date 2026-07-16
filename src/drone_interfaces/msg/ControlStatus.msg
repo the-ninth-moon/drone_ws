@@ -1,8 +1,4 @@
 std_msgs/Header header
-bool has_active_lease
-string active_requester
-uint8 active_priority
-builtin_interfaces/Time lease_expires_at
 bool velocity_input_fresh
 bool velocity_watchdog_active
 string control_state

@@ -28,8 +28,8 @@ struct VelocitySetpoint
 /**
  * @brief Validates and limits velocity commands (ROS-independent, testable).
  *
- * Checks: lease, sequence monotonicity, TTL, finite values, frame validity,
- * angular restrictions, and applies per-axis speed limits.
+ * Checks TTL, finite values and frame validity, then applies per-axis speed
+ * limits. Publisher freshness is enforced by the watchdog in ControlNode.
  */
 class VelocityController
 {
@@ -37,20 +37,19 @@ public:
   VelocityController();
 
   /// @brief Process an incoming velocity command.
-  /// @param lease_id The lease ID of the sender.
-  /// @param sequence Monotonic sequence number per lease.
   /// @param vx,vy,vz Linear velocity in m/s (ENU or FLU depending on frame).
   /// @param yaw_rate Yaw rate in rad/s.
   /// @param frame "odom" or "base_link".
-  /// @param stamp_ns Timestamp of the command (ROS time, nanoseconds).
   /// @param valid_for_ns Duration the command is valid for (nanoseconds).
-  /// @param now_ns Current time (ROS time, nanoseconds) for TTL check.
+  /// @param received_at_ns Monotonic receipt time used for TTL and watchdog checks.
+  ///
+  /// The watchdog deliberately uses a local monotonic clock, not ROS time in
+  /// the message header. Simulation may run without a /clock publisher, in
+  /// which case ROS time remains at zero and can never expire a command.
   VelocityResult update(
-    const std::string & lease_id,
-    uint32_t sequence,
     float vx, float vy, float vz, float yaw_rate,
     const std::string & frame,
-    int64_t stamp_ns, int64_t valid_for_ns, int64_t now_ns);
+    int64_t valid_for_ns, int64_t received_at_ns);
 
   /// Get the current valid setpoint.
   VelocitySetpoint get_setpoint() const { return setpoint_; }
@@ -58,7 +57,7 @@ public:
   /// Whether the current setpoint is still fresh (within TTL + grace period).
   bool is_fresh(int64_t now_ns) const;
 
-  /// Reset the controller state (on lease change, disconnect, etc.).
+  /// Reset the controller state (on disconnect or watchdog timeout).
   void reset();
 
   // Configurable limits
@@ -71,9 +70,7 @@ public:
 
 private:
   VelocitySetpoint setpoint_;
-  std::string active_lease_id_;
-  uint32_t last_sequence_{0};
-  int64_t stamp_ns_{0};
+  int64_t received_at_ns_{0};
   int64_t valid_for_ns_{0};
   bool has_setpoint_{false};
 

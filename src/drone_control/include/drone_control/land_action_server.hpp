@@ -8,7 +8,6 @@
 #include <mutex>
 #include "drone_control/safety_guard.hpp"
 #include "drone_control/flight_state_machine.hpp"
-#include "drone_control/command_arbiter.hpp"
 
 namespace drone::control
 {
@@ -21,7 +20,6 @@ class LandActionServer
 {
 public:
   LandActionServer(rclcpp::Node & node,
-                   std::shared_ptr<CommandArbiter> arbiter,
                    std::shared_ptr<FlightStateMachine> fsm,
                    std::shared_ptr<SafetyGuard> safety,
                    std::shared_ptr<FcuCommandClient> fcu);
@@ -37,7 +35,6 @@ private:
   void handle_accepted(std::shared_ptr<GoalHandleLand> goal_handle);
 
   rclcpp::Node & node_;
-  std::shared_ptr<CommandArbiter> arbiter_;
   std::shared_ptr<FlightStateMachine> fsm_;
   std::shared_ptr<SafetyGuard> safety_;
   std::shared_ptr<FcuCommandClient> fcu_;

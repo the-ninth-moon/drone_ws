@@ -1,5 +1,4 @@
 # Land action
-string lease_id
 builtin_interfaces/Duration timeout
 ---
 # Result

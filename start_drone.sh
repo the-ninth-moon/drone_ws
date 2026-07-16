@@ -53,7 +53,7 @@ echo "  gateway PID: ${GW_PID}"
 echo "  telemetry PID: ${TEL_PID}"
 echo "  control PID: ${CTRL_PID}"
 echo ""
-echo "  Commands: drone status | drone acquire ... | drone arm | drone takeoff ..."
+echo "  Commands: drone status | drone arm | drone takeoff ..."
 echo "============================================"
 echo ""
 

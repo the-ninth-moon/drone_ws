@@ -12,15 +12,14 @@ enum class ResultCode : uint8_t
 {
   SUCCESS                   = 0,
   REJECTED_INVALID_STATE    = 1,
-  REJECTED_NO_CONTROL_LEASE = 2,
-  REJECTED_SAFETY_CHECK     = 3,
-  INVALID_ARGUMENT          = 4,
-  FCU_DISCONNECTED          = 5,
-  FCU_COMMAND_DENIED        = 6,
-  TIMEOUT                   = 7,
-  PREEMPTED                 = 8,
-  CANCELLED                 = 9,
-  INTERNAL_ERROR            = 10,
+  REJECTED_SAFETY_CHECK     = 2,
+  INVALID_ARGUMENT          = 3,
+  FCU_DISCONNECTED          = 4,
+  FCU_COMMAND_DENIED        = 5,
+  TIMEOUT                   = 6,
+  PREEMPTED                 = 7,
+  CANCELLED                 = 8,
+  INTERNAL_ERROR            = 9,
 };
 
 inline const char * result_code_to_string(ResultCode code)
@@ -28,7 +27,6 @@ inline const char * result_code_to_string(ResultCode code)
   switch (code) {
     case ResultCode::SUCCESS:                   return "Success";
     case ResultCode::REJECTED_INVALID_STATE:    return "Rejected: invalid state";
-    case ResultCode::REJECTED_NO_CONTROL_LEASE: return "Rejected: no control lease";
     case ResultCode::REJECTED_SAFETY_CHECK:     return "Rejected: safety check failed";
     case ResultCode::INVALID_ARGUMENT:          return "Invalid argument";
     case ResultCode::FCU_DISCONNECTED:          return "FCU disconnected";

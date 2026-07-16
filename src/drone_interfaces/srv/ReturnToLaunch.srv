@@ -1,4 +1,3 @@
-string lease_id
 ---
 bool accepted
 string reason

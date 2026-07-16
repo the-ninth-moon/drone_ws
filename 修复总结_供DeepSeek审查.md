@@ -123,8 +123,7 @@ PX4 可能在两次 ROS2 状态采样之间完成“解锁后自动上锁”。�
 - Action 超时使用 `abort`，不再错误地报告 `succeed`。
 - 起飞超时但飞机已在空中时，控制状态保留为可降落的 `FLYING`。
 - Arm/Disarm 改为幂等操作：已解锁再次解锁、已上锁再次上锁都返回成功。
-- CLI 不再自动提高租约优先级抢占其他控制器。
-- `release` 不再通过高优先级租约强制抢占其他控制者。
+- 当时的 CLI 租约抢占行为已被后续架构简化完全移除（见第 10 节）。
 - 遥测和控制节点与网关统一使用 `use_sim_time:=true`。
 
 ## 3. 主要修改文件
@@ -150,7 +149,7 @@ PX4 可能在两次 ROS2 状态采样之间完成“解锁后自动上锁”。�
 ### CLI 与启动脚本
 
 - `src/drone_cli/drone_cli/commands.py`
-- `src/drone_cli/drone_cli/lease_manager.py`
+- `src/drone_cli/drone_cli/lease_manager.py`（后续架构简化时已删除）
 - `start_drone.sh`
 - `使用说明.md`
 
@@ -242,7 +241,6 @@ drone_px4_gateway:
 
 drone_control:
   test_flight_state_machine   PASS
-  test_command_arbiter        PASS
   test_velocity_controller    PASS
   test_safety_guard           PASS
   4/4 passed
@@ -288,9 +286,9 @@ param set COM_DISARM_PRFLT 60
 
 这些失败大多是已有的全仓库格式债务，不是本轮飞行功能回归。建议单独安排一次机械化格式和版权头整理，并避免与功能修改混在同一提交。
 
-### 7.3 状态字段仍有占位值
+### 7.3 状态字段已补齐
 
-此前审查发现 `ControlStatus.velocity_input_fresh` 和 `velocity_watchdog_active` 固定为 `false`。这不影响本轮自动起降，但需要在速度控制阶段补齐真实状态。
+`ControlStatus.velocity_input_fresh` 现在由 `VelocityController` 的实际 TTL 新鲜度计算；watchdog 因输入超时下发零速度后，`velocity_watchdog_active` 会置为 `true`，收到下一条有效速度指令后清除。
 
 ### 7.4 速度和 Offboard 尚未完成本轮实飞验收
 
@@ -323,7 +321,7 @@ param set COM_DISARM_PRFLT 60
 4. Takeoff Action 默认 `0.9m` 容差是否应从配置文件显式绑定 PX4 的 `NAV_MC_ALT_RAD`。
 5. 状态机遥测校准是否存在意外把暂态飞行状态降级为 `STANDBY` 的边界情况。
 6. 如何以 ROS2 callback group 和多线程执行器安全地补齐 CommandAckTracker，而不在服务回调中造成死锁。
-7. Offboard 速度控制是否需要增加 mutex、sequence 校验和更严格的输入新鲜度状态发布。
+7. Offboard 速度控制是否需要增加 mutex，以及输入新鲜度状态是否应区分“从未收到输入”和“输入超时后已制动”。
 
 ## 9. 当前结论
 
@@ -334,3 +332,31 @@ param set COM_DISARM_PRFLT 60
 ```
 
 当前可以继续进入下一阶段：重点验证 Offboard 速度控制、完善 ACK 闭环、补齐状态字段，并集中处理全仓库 lint/格式债务。
+
+---
+
+## 10. 2026-07-16 架构简化（当前有效）
+
+本机 CLI、YOPO 和其他机载算法均运行在同一可信控制域。此前为它们设计的通用控制租约、优先级抢占和 `lease_id`/`sequence` 字段造成了不必要的协议复杂度，现已移除。
+
+- 删除 `AcquireControl` / `ReleaseControl` 服务、`CommandArbiter`、`ControlLease`、CLI 的 `LeaseManager` 以及对应测试。
+- `Arm`、`SetFlightMode`、`ReturnToLaunch`、`Takeoff`、`Land` 和 `VelocityCommand` 不再包含 `lease_id`；`VelocityCommand` 也不再包含 sequence。
+- 本机命令仍统一经过 `SafetyGuard`、飞行状态机、速度 TTL、限幅与 watchdog；这部分安全边界没有放宽。
+- 未来上位机只通过默认关闭的网络模块接入。网络模块负责认证、授权、deadline、限流和断链处理，然后转发已接受的离散命令；首版不向网络客户端开放连续速度控制。
+
+这是一个有意的 ROS 2 接口破坏性变更：旧的租约客户端需要按当前接口重新构建。需要重新执行构建与单元测试，并在下一轮 SITL 中复验自动起降和速度 watchdog。
+
+---
+
+## 11. 2026-07-16 SITL 复验后的 watchdog 修复
+
+本轮 SITL 已完成解锁、起飞、进入 Offboard、速度前移、偏航、HOLD 制动和 PX4 落地检测确认的自动降落。复验发现控制节点在 `use_sim_time:=true` 且无 `/clock` 时，`now()` 恒为零：`ControlStatus` 时间戳为零，速度 watchdog 也无法自然过期。
+
+修复如下：
+
+- `VelocityController` 的 TTL/watchdog 基准改为控制节点收到命令时的本机单调时钟，不再依赖 header 时间或 ROS 仿真时钟。
+- 非正 `valid_for` 明确拒绝；到期后 watchdog 可靠发布零速度并记录活动状态。
+- 当 ROS 时间为零时，`ControlStatus.header.stamp` 回退到系统时间，避免发布无效全零时间戳。
+- `tools/drone_control.py` 增加 Offboard 状态门：起飞后必须按 `O` 并等待确认才能发送运动命令；`H`/空格发送零速度并切回 HOLD，降落前也会先退出 Offboard。
+
+仍需在下一次 SITL 中专门验证“停止速度发布后 watchdog 自动零速”的端到端行为；此前该行为因时钟缺陷无法成立。

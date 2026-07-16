@@ -6,10 +6,10 @@ namespace drone::control
 {
 
 TakeoffActionServer::TakeoffActionServer(
-  rclcpp::Node & node, std::shared_ptr<CommandArbiter> arbiter,
-  std::shared_ptr<FlightStateMachine> fsm, std::shared_ptr<SafetyGuard> safety,
+  rclcpp::Node & node, std::shared_ptr<FlightStateMachine> fsm,
+  std::shared_ptr<SafetyGuard> safety,
   std::shared_ptr<FcuCommandClient> fcu)
-  : node_(node), arbiter_(std::move(arbiter)), fsm_(std::move(fsm)),
+  : node_(node), fsm_(std::move(fsm)),
     safety_(std::move(safety)), fcu_(std::move(fcu))
 {
   constexpr auto tolerance_param = "takeoff.altitude_tolerance_m";
@@ -55,15 +55,6 @@ void TakeoffActionServer::handle_accepted(
 {
   const auto goal = goal_handle->get_goal();
   RCLCPP_INFO(node_.get_logger(), "Takeoff goal accepted: altitude=%.1f", goal->target_altitude);
-
-  // Validate lease
-  if (!arbiter_->is_current_lease(goal->lease_id)) {
-    auto result = std::make_shared<Takeoff::Result>();
-    result->success = false;
-    result->reason = result_code_to_string(ResultCode::REJECTED_NO_CONTROL_LEASE);
-    goal_handle->succeed(result);
-    return;
-  }
 
   // Store the goal first. The next telemetry update performs the safety check
   // before a command can reach PX4.

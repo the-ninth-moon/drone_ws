@@ -3,7 +3,7 @@
 <package format="3">
   <name>drone_control</name>
   <version>0.1.0</version>
-  <description>Flight control core: lease arbitration, state machine, safety guard</description>
+  <description>Flight control core: state machine, safety guard, and velocity watchdog</description>
   <maintainer email="nvidia@jetson.local">nvidia</maintainer>
   <license>Proprietary</license>
 
@@ -13,7 +13,6 @@
   <depend>drone_interfaces</depend>
   <depend>std_msgs</depend>
   <depend>builtin_interfaces</depend>
-  <depend>uuid</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
 

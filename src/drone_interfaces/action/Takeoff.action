@@ -1,5 +1,4 @@
 # Takeoff action
-string lease_id
 float32 target_altitude
 builtin_interfaces/Duration timeout
 ---

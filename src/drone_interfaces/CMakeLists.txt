@@ -15,8 +15,6 @@ set(msg_files
 )
 
 set(srv_files
-  srv/AcquireControl.srv
-  srv/ReleaseControl.srv
   srv/Arm.srv
   srv/SetFlightMode.srv
   srv/ReturnToLaunch.srv

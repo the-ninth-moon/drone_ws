@@ -1,8 +1,21 @@
 #include "drone_control/control_node.hpp"
 #include "drone_control/unified_result.hpp"
 
+#include <chrono>
+
 namespace drone::control
 {
+
+namespace
+{
+
+int64_t steady_now_ns()
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+}  // namespace
 
 ControlNode::ControlNode(const rclcpp::NodeOptions & options)
   : Node("control_node", options)
@@ -12,7 +25,6 @@ ControlNode::ControlNode(const rclcpp::NodeOptions & options)
 void ControlNode::initialize()
 {
   // Allocate shared-ownership core components
-  arbiter_ = std::make_shared<CommandArbiter>();
   fsm_ = std::make_shared<FlightStateMachine>();
   safety_ = std::make_shared<SafetyGuard>();
 
@@ -20,20 +32,10 @@ void ControlNode::initialize()
   fcu_client_ = std::make_shared<FcuCommandClient>(*this);
 
   // Public service servers
-  using srv_acquire = drone_interfaces::srv::AcquireControl;
-  using srv_release = drone_interfaces::srv::ReleaseControl;
   using srv_arm_type = drone_interfaces::srv::Arm;
   using srv_mode_type = drone_interfaces::srv::SetFlightMode;
   using srv_rtl_type = drone_interfaces::srv::ReturnToLaunch;
 
-  srv_acquire_ = create_service<srv_acquire>(
-    "/drone/control/acquire_control",
-    [this](const std::shared_ptr<srv_acquire::Request> r,
-           std::shared_ptr<srv_acquire::Response> s) { on_acquire_control(r, s); });
-  srv_release_ = create_service<srv_release>(
-    "/drone/control/release_control",
-    [this](const std::shared_ptr<srv_release::Request> r,
-           std::shared_ptr<srv_release::Response> s) { on_release_control(r, s); });
   srv_arm_ = create_service<srv_arm_type>(
     "/drone/control/arm",
     [this](const std::shared_ptr<srv_arm_type::Request> r,
@@ -56,7 +58,7 @@ void ControlNode::initialize()
     "/drone/telemetry/vehicle_state", rclcpp::QoS(1).reliable().transient_local(),
     [this](drone_interfaces::msg::VehicleState::ConstSharedPtr m) { on_vehicle_state(m); });
 
-  // Periodic status + expiry check
+  // Periodic status publication
   status_timer_ = create_wall_timer(
     std::chrono::milliseconds(200), [this]() { publish_status(); });
 
@@ -84,9 +86,9 @@ void ControlNode::initialize()
 
   // Phase 6: action servers
   takeoff_server_ = std::make_unique<TakeoffActionServer>(
-    *this, arbiter_, fsm_, safety_, fcu_client_);
+    *this, fsm_, safety_, fcu_client_);
   land_server_ = std::make_unique<LandActionServer>(
-    *this, arbiter_, fsm_, safety_, fcu_client_);
+    *this, fsm_, safety_, fcu_client_);
 
   RCLCPP_INFO(get_logger(), "Control Node initialized. Services+Actions on /drone/control/");
 }
@@ -115,7 +117,6 @@ void ControlNode::sync_telemetry(const drone_interfaces::msg::VehicleState & vs)
     fsm_->process(FlightStateMachine::Event::PX4_CONNECTED);
   } else {
     fsm_->process(FlightStateMachine::Event::PX4_DISCONNECTED);
-    arbiter_->revoke_active("PX4 disconnected");
   }
 
   if (t.failsafe) {
@@ -158,8 +159,6 @@ void ControlNode::on_vehicle_state(drone_interfaces::msg::VehicleState::ConstSha
 
 void ControlNode::publish_status()
 {
-  arbiter_->check_expiry();
-
   // Phase 6: update action servers
   TelemetrySnapshot t;
   float alt;
@@ -172,58 +171,17 @@ void ControlNode::publish_status()
   land_server_->update(t, alt);
 
   drone_interfaces::msg::ControlStatus status;
-  status.header.stamp = now();
+  const auto ros_time = now();
+  // Gazebo/PX4 SITL does not always publish /clock. Do not emit an invalid
+  // all-zero status timestamp merely because use_sim_time is enabled.
+  status.header.stamp = ros_time.nanoseconds() == 0 ?
+    rclcpp::Clock(RCL_SYSTEM_TIME).now() : ros_time;
 
-  auto lease = arbiter_->get_active_lease();
-  status.has_active_lease = lease.is_active() && !lease.is_expired(CommandArbiter::Clock::now());
-  if (status.has_active_lease) {
-    status.active_requester = lease.requester();
-    status.active_priority = lease.priority();
-    auto exp = lease.expires_at();
-    auto now_tp = CommandArbiter::Clock::now();
-    auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(exp - now_tp);
-    status.lease_expires_at.sec = static_cast<int32_t>(remaining.count() / 1'000'000'000LL);
-    status.lease_expires_at.nanosec = static_cast<uint32_t>(remaining.count() % 1'000'000'000LL);
-  }
-  status.velocity_input_fresh = false;
-  status.velocity_watchdog_active = false;
+  status.velocity_input_fresh = velocity_ctrl_.is_fresh(steady_now_ns());
+  status.velocity_watchdog_active = velocity_watchdog_active_;
   status.control_state = fsm_->state_name();
 
   pub_status_->publish(std::move(status));
-}
-
-// ── Acquire/Release ──
-
-void ControlNode::on_acquire_control(
-  const std::shared_ptr<drone_interfaces::srv::AcquireControl::Request> req,
-  std::shared_ptr<drone_interfaces::srv::AcquireControl::Response> res)
-{
-  using namespace std::chrono;
-  auto dur = duration_cast<milliseconds>(
-    seconds(req->requested_duration.sec) + nanoseconds(req->requested_duration.nanosec));
-
-  auto result = arbiter_->acquire(req->requester, req->priority, dur);
-  res->granted = result.granted;
-  res->lease_id = result.lease_id;
-  res->reason = result.reason;
-
-  auto exp = result.expires_at;
-  auto now = CommandArbiter::Clock::now();
-  auto remaining = duration_cast<nanoseconds>(exp - now);
-  res->expires_at.sec = static_cast<int32_t>(remaining.count() / 1'000'000'000LL);
-  res->expires_at.nanosec = static_cast<uint32_t>(remaining.count() % 1'000'000'000LL);
-
-  RCLCPP_INFO(get_logger(), "AcquireControl: requester=%s pri=%u granted=%d",
-    req->requester.c_str(), req->priority, res->granted);
-}
-
-void ControlNode::on_release_control(
-  const std::shared_ptr<drone_interfaces::srv::ReleaseControl::Request> req,
-  std::shared_ptr<drone_interfaces::srv::ReleaseControl::Response> res)
-{
-  auto result = arbiter_->release(req->lease_id);
-  res->released = result.released;
-  res->reason = result.reason;
 }
 
 // ── Arm ──
@@ -238,14 +196,7 @@ void ControlNode::on_arm(
     return;
   }
 
-  // 1. Verify lease
-  if (!arbiter_->is_current_lease(req->lease_id)) {
-    res->success = false;
-    res->reason = result_code_to_string(ResultCode::REJECTED_NO_CONTROL_LEASE);
-    return;
-  }
-
-  // 2. Safety check
+  // Safety check
   TelemetrySnapshot t;
   {
     std::lock_guard<std::mutex> lock(telemetry_mutex_);
@@ -278,7 +229,7 @@ void ControlNode::on_arm(
     return;
   }
 
-  // 3. Send command via FCU
+  // Send command via FCU
   fsm_->process(req->arm ? FlightStateMachine::Event::ARM_SENT
                         : FlightStateMachine::Event::DISARM_CONFIRMED);
   auto [success, reason] = fcu_client_->arm(req->arm, req->force, std::chrono::seconds(5));
@@ -292,12 +243,6 @@ void ControlNode::on_set_flight_mode(
   const std::shared_ptr<drone_interfaces::srv::SetFlightMode::Request> req,
   std::shared_ptr<drone_interfaces::srv::SetFlightMode::Response> res)
 {
-  if (!arbiter_->is_current_lease(req->lease_id)) {
-    res->success = false;
-    res->reason = result_code_to_string(ResultCode::REJECTED_NO_CONTROL_LEASE);
-    return;
-  }
-
   TelemetrySnapshot t;
   {
     std::lock_guard<std::mutex> lock(telemetry_mutex_);
@@ -322,15 +267,9 @@ void ControlNode::on_set_flight_mode(
 // ── RTL ──
 
 void ControlNode::on_return_to_launch(
-  const std::shared_ptr<drone_interfaces::srv::ReturnToLaunch::Request> req,
+  const std::shared_ptr<drone_interfaces::srv::ReturnToLaunch::Request> /*req*/,
   std::shared_ptr<drone_interfaces::srv::ReturnToLaunch::Response> res)
 {
-  if (!arbiter_->is_current_lease(req->lease_id)) {
-    res->accepted = false;
-    res->reason = result_code_to_string(ResultCode::REJECTED_NO_CONTROL_LEASE);
-    return;
-  }
-
   TelemetrySnapshot t;
   {
     std::lock_guard<std::mutex> lock(telemetry_mutex_);
@@ -355,14 +294,7 @@ void ControlNode::on_return_to_launch(
 void ControlNode::on_velocity_command(
   drone_interfaces::msg::VelocityCommand::ConstSharedPtr msg)
 {
-  // 1. Verify lease
-  if (!arbiter_->is_current_lease(msg->lease_id)) {
-    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
-      "VelocityCommand rejected: invalid lease %s", msg->lease_id.c_str());
-    return;
-  }
-
-  // 2. Safety check
+  // 1. Safety check
   TelemetrySnapshot t;
   {
     std::lock_guard<std::mutex> lock(telemetry_mutex_);
@@ -375,21 +307,17 @@ void ControlNode::on_velocity_command(
     return;
   }
 
-  // 3. Validate via VelocityController
-  int64_t stamp_ns = static_cast<int64_t>(msg->header.stamp.sec) * 1'000'000'000LL +
-                     msg->header.stamp.nanosec;
+  // 2. Validate via VelocityController
   int64_t valid_for_ns = static_cast<int64_t>(msg->valid_for.sec) * 1'000'000'000LL +
                          msg->valid_for.nanosec;
-  int64_t now_ns = static_cast<int64_t>(now().nanoseconds());
 
   auto result = velocity_ctrl_.update(
-    msg->lease_id, msg->sequence,
     static_cast<float>(msg->twist.linear.x),
     static_cast<float>(msg->twist.linear.y),
     static_cast<float>(msg->twist.linear.z),
     static_cast<float>(msg->twist.angular.z),
     msg->header.frame_id,
-    stamp_ns, valid_for_ns, now_ns);
+    valid_for_ns, steady_now_ns());
 
   if (!result.accepted) {
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
@@ -397,13 +325,14 @@ void ControlNode::on_velocity_command(
     return;
   }
 
-  // 4. Forward to gateway via internal topic
+  // 3. Forward to gateway via internal topic
   pub_velocity_setpoint_->publish(*msg);
+  velocity_watchdog_active_ = false;
 }
 
 void ControlNode::check_velocity_watchdog()
 {
-  int64_t now_ns = static_cast<int64_t>(now().nanoseconds());
+  int64_t now_ns = steady_now_ns();
 
   if (!velocity_ctrl_.is_fresh(now_ns)) {
     // Publish zero velocity when stale
@@ -419,6 +348,7 @@ void ControlNode::check_velocity_watchdog()
       zero->valid_for.nanosec = 300'000'000;  // 300ms
       pub_velocity_setpoint_->publish(std::move(zero));
       velocity_ctrl_.reset();
+      velocity_watchdog_active_ = true;
     }
   }
 }

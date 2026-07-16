@@ -1,4 +1,3 @@
-string lease_id
 string mode  # Unified semantic mode (HOLD, EXTERNAL_CONTROL, MANUAL, etc.)
 ---
 bool success

@@ -123,11 +123,9 @@
 
 | Service | 类型 | 说明 |
 |---|---|---|
-| `/drone/control/acquire_control` | `AcquireControl` | 获取控制租约 |
-| `/drone/control/release_control` | `ReleaseControl` | 释放控制租约 |
-| `/drone/control/arm` | `Arm` | 解锁/上锁（需租约） |
+| `/drone/control/arm` | `Arm` | 解锁/上锁 |
 | `/drone/control/set_flight_mode` | `SetFlightMode` | 语义模式切换（HOLD/MANUAL/EXTERNAL_CONTROL） |
-| `/drone/control/return_to_launch` | `ReturnToLaunch` | 返航（需租约） |
+| `/drone/control/return_to_launch` | `ReturnToLaunch` | 返航 |
 
 ### 速度控制 Topic
 
@@ -140,11 +138,11 @@
 
 - `frame_id` 仅允许 `odom`（ENU 世界）或 `base_link`（FLU 机体）
 - `valid_for` 默认 250ms，最大 500ms
-- `sequence` 每租约单调递增
 - 速度限幅：水平 2m/s、上升 1m/s、下降 0.7m/s、偏航 0.8rad/s（初始安全参数）
-- TTL 过期或输入中断 → 零速制动 → HOLD
+- TTL 从控制节点接收命令时起以单调时钟计时；不依赖 ROS `/clock` 或 header 时间戳
+- TTL 过期或输入中断 → 发布零速度制动；调用方可再显式请求 HOLD
 
-## 未来接口（阶段 6+ 实现）
+## 控制 Actions
 
 ### Actions
 
