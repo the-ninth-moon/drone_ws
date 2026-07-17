@@ -1,12 +1,64 @@
 # Drone ROS 2 Control Stack
 
-这是面向 PX4 机载计算机的 ROS 2 控制系统重构工作区。
+这是面向 PX4 机载计算机的 ROS 2 控制系统重构工作区，通过 MAVLink/MAVSDK 连接
+PX4 飞控，将遥测和控制能力暴露为统一的 `/drone/*` ROS 2 接口。
 
-当前目标是先建立一个小而稳定的最小闭环：通过 MAVLink/MAVSDK 读取 PX4 遥测、发布
-ROS 2 遥测、执行解锁/起飞/降落、接收速度命令并通过 Offboard 控制飞行。详细设计和
-开发顺序见 [开发指南.md](开发指南.md)。
+## 快速开始
 
-MAVSDK 集成在唯一的 `drone_px4_node` 中，不需要单独运行 MicroXRCEAgent、MAVROS
-或 MAVLink 代理。上层 CLI、YOPO 和其他程序只使用 `/drone/*` ROS 2 接口。
+```bash
+# 安装依赖
+python3 -m pip install --user -r requirements.txt
 
-旧实现已本地归档至 `archive/legacy_2026-07-16/`，不会参与新架构的构建或提交。
+# 构建
+source /opt/ros/humble/setup.bash
+colcon build --symlink-install
+source install/setup.bash
+
+# 仿真启动
+./run_sim.sh          # 默认 Gazebo GUI
+HEADLESS=1 ./run_sim.sh  # 无头模式
+
+# 控制方式
+./drone_control.sh    # 终端 WASD 控制（推荐）
+./drone_web.sh        # Web 浏览器控制面板 → http://localhost:8000
+```
+
+## 控制方式
+
+| 入口 | 说明 |
+|---|---|
+| `./drone_control.sh` | 终端键盘控制，按 T 自动起飞，WASD 飞行，L 降落 |
+| `./drone_web.sh` | Flask Web 面板，8 方向按钮（按下持续/松开停止），一键起飞/降落 |
+| `tools/sitl_flow_test.py` | SITL 自动化回归测试 |
+
+## 架构
+
+```
+PX4 SITL / PX4 实机
+        │ MAVLink UDP / Serial
+        ▼
+drone_px4_node (MAVSDK + ROS 2)
+        │
+        ├── /drone/telemetry/odometry, imu, gps/fix, battery
+        ├── /drone/state
+        ├── /drone/cmd_vel
+        └── /drone/control/arm, takeoff, land, offboard
+             ▲
+       drone_control / drone_web / YOPO / 上位机
+```
+
+## 项目结构
+
+```
+src/
+├── drone_interfaces/    # ROS 2 自定义消息和服务
+├── drone_px4_node/      # 唯一 MAVSDK 连接 + 控制核心
+└── drone_bringup/       # launch 文件和 SITL/实机参数配置
+tools/
+├── drone_control.py     # 终端 WASD 飞控
+├── sitl_flow_test.py    # 自动化回归测试
+└── drone_web/           # Web 控制面板 (Flask + SSE)
+docs/                    # 架构文档、运行时模型、SITL 说明
+```
+
+详细文档见 [开发指南.md](开发指南.md) 和 [使用说明.md](使用说明.md)。
