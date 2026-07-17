@@ -1,0 +1,143 @@
+/* =====================================================================
+   Drone Web Control Panel — styles
+   Dark, high-contrast layout optimised for touch screens (tablets).
+   ===================================================================== */
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: #1a1a2e;
+  color: #e0e0e0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+#app {
+  width: 100%;
+  max-width: 480px;
+  padding: 12px;
+}
+
+/* ---------------------------------------------------------------------
+   Status bar
+   --------------------------------------------------------------------- */
+
+#status-bar {
+  background: #16213e;
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  font-size: 15px;
+  font-family: "SF Mono", "Cascadia Code", monospace;
+}
+
+.status-row { display: flex; align-items: center; gap: 8px; }
+.status-row.sub {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #8892b0;
+}
+
+.sep { color: #444466; }
+
+.dot {
+  display: inline-block;
+  width: 12px; height: 12px;
+  border-radius: 50%;
+  background: #cc3333;
+  flex-shrink: 0;
+}
+.dot.connected  { background: #44cc44; box-shadow: 0 0 8px #44cc44; }
+.dot.disconnected { background: #cc3333; }
+
+/* ---------------------------------------------------------------------
+   D-Pad
+   --------------------------------------------------------------------- */
+
+#dpad {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+
+.dpad-row { display: flex; gap: 6px; justify-content: center; }
+.dpad-mid  { gap: 24px; }
+
+.stop-placeholder {
+  width: 78px; height: 78px;
+  border-radius: 50%;
+  background: #2a2a4a;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; color: #555;
+}
+.stop-placeholder::after { content: "STOP"; }
+
+.dir-btn {
+  width: 78px; height: 78px;
+  border-radius: 16px;
+  border: 2px solid #3a3a6a;
+  background: #252550;
+  color: #aaccff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.2;
+  transition: background 0.1s, transform 0.05s, border-color 0.1s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dir-btn:active,
+.dir-btn.pressed {
+  background: #3355aa;
+  border-color: #5588ff;
+  color: #fff;
+  transform: scale(0.95);
+}
+
+.yaw-btn { border-color: #3a5a3a; background: #253525; color: #aaccaa; }
+.yaw-btn:active,
+.yaw-btn.pressed { background: #44aa44; border-color: #66cc66; color: #fff; }
+
+/* ---------------------------------------------------------------------
+   Action buttons
+   --------------------------------------------------------------------- */
+
+#actions {
+  display: flex;
+  gap: 12px;
+}
+
+.action-btn {
+  flex: 1;
+  padding: 18px 0;
+  border: none;
+  border-radius: 14px;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.05s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.action-btn:active { transform: scale(0.97); }
+
+.takeoff { background: #2d8a4e; color: #fff; }
+.takeoff:hover { background: #36a05a; }
+.takeoff:disabled { background: #2a3a2e; color: #668; cursor: not-allowed; }
+
+.land { background: #b33a3a; color: #fff; }
+.land:hover { background: #cc4444; }
+.land:disabled { background: #3a2a2a; color: #668; cursor: not-allowed; }

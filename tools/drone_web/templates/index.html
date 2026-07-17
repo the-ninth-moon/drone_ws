@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0,
+        user-scalable=no, viewport-fit=cover">
+  <title>Drone Control</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div id="app">
+    <!-- ================================================================ -->
+    <!-- Status bar                                                        -->
+    <!-- ================================================================ -->
+    <div id="status-bar">
+      <div class="status-row">
+        <span id="conn-indicator" class="dot disconnected"></span>
+        <span id="conn-text">disconnected</span>
+        <span class="sep">|</span>
+        <span id="mode-text">--</span>
+        <span class="sep">|</span>
+        Alt <span id="alt-text">0.0</span> m
+        <span class="sep">|</span>
+        <span id="arm-text">⚡</span>
+      </div>
+      <div class="status-row sub">
+        X <span id="pos-x">0.00</span>
+        Y <span id="pos-y">0.00</span>
+        Z <span id="pos-z">0.00</span>
+      </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- Direction pad                                                     -->
+    <!-- ================================================================ -->
+    <div id="dpad">
+      <!-- Row 0: Up -->
+      <div class="dpad-row">
+        <button class="dir-btn" data-dir="up" title="Ascend">▲<br>UP</button>
+      </div>
+      <!-- Row 1: Forward -->
+      <div class="dpad-row">
+        <button class="dir-btn" data-dir="forward" title="Forward">▲<br>FWD</button>
+      </div>
+      <!-- Row 2: Left / Stop / Right -->
+      <div class="dpad-row dpad-mid">
+        <button class="dir-btn" data-dir="left" title="Left">◀<br>LFT</button>
+        <div class="stop-placeholder"></div>
+        <button class="dir-btn" data-dir="right" title="Right">▶<br>RGT</button>
+      </div>
+      <!-- Row 3: Backward -->
+      <div class="dpad-row">
+        <button class="dir-btn" data-dir="backward" title="Backward">▼<br>BWD</button>
+      </div>
+      <!-- Row 4: Down -->
+      <div class="dpad-row">
+        <button class="dir-btn" data-dir="down" title="Descend">▼<br>DWN</button>
+      </div>
+      <!-- Row 5: Rotate -->
+      <div class="dpad-row dpad-mid">
+        <button class="dir-btn yaw-btn" data-dir="ccw" title="Yaw CCW">↺<br>CCW</button>
+        <div class="stop-placeholder"></div>
+        <button class="dir-btn yaw-btn" data-dir="cw" title="Yaw CW">↻<br>CW</button>
+      </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- Action buttons                                                    -->
+    <!-- ================================================================ -->
+    <div id="actions">
+      <button id="btn-takeoff" class="action-btn takeoff" title="Arm, take off & Offboard">
+        🚀 TAKE OFF
+      </button>
+      <button id="btn-land" class="action-btn land" title="Stop, land & disarm">
+        🛬 LAND
+      </button>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>

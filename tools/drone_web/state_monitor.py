@@ -1,0 +1,66 @@
+"""Subscribe to ROS telemetry and update the shared ``RosBridge`` snapshot.
+
+Callbacks fire on the executor's thread; the bridge serialises access with
+its internal lock so the Flask thread always sees a consistent view.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from drone_interfaces.msg import VehicleState
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+
+from .ros_bridge import RosBridge
+
+_logger = logging.getLogger("drone_web.state_monitor")
+
+
+class StateMonitor:
+    """Attaches subscriptions to the live node and routes data to the bridge."""
+
+    def __init__(self, bridge: RosBridge) -> None:
+        self._bridge = bridge
+
+    def attach(self, node: Node) -> None:
+        """Create subscriptions on *node*.
+
+        Must be called after ``bridge.start()`` so the node exists.  This
+        method is idempotent — calling it a second time is a no-op.
+        """
+        if not node:
+            _logger.warning("StateMonitor.attach() called with no node")
+            return
+        node.create_subscription(
+            VehicleState, "/drone/state", self._on_state, 10
+        )
+        node.create_subscription(
+            Odometry, "/drone/telemetry/odometry", self._on_odometry, 10
+        )
+        _logger.info("StateMonitor subscriptions active")
+
+    # ------------------------------------------------------------------
+    # Callbacks — execute on the MultiThreadedExecutor thread
+    # ------------------------------------------------------------------
+
+    def _on_state(self, msg: VehicleState) -> None:
+        """Forward the fields of ``drone_interfaces/VehicleState``."""
+        self._bridge.update_state(
+            connected=msg.connected,
+            armed=msg.armed,
+            in_air=msg.in_air,
+            landed=msg.landed,
+            offboard=msg.offboard,
+            flight_mode=msg.flight_mode,
+            status=msg.status,
+            relative_altitude_m=msg.relative_altitude_m,
+        )
+
+    def _on_odometry(self, msg: Odometry) -> None:
+        """Capture ENU position for optional display."""
+        self._bridge.update_state(
+            position_x=msg.pose.pose.position.x,
+            position_y=msg.pose.pose.position.y,
+            position_z=msg.pose.pose.position.z,
+        )
