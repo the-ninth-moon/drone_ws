@@ -7,6 +7,8 @@ PX4_INSTANCE="${PX4_INSTANCE:-0}"
 HEADLESS="${HEADLESS:-0}"
 CONNECTION_URI="${CONNECTION_URI:-udpin://0.0.0.0:14540}"
 LOG_DIR="${LOG_DIR:-/tmp/drone_px4}"
+PX4_MODEL_PATH="${PX4_MODEL_PATH:-}"
+PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500}"
 PX4_AUTOPILOT_DIR="${PX4_ROOT}/PX4-Autopilot"
 PX4_BUILD_DIR="${PX4_AUTOPILOT_DIR}/build/px4_sitl_default"
 PX4_BIN="${PX4_BUILD_DIR}/bin/px4"
@@ -23,6 +25,24 @@ set -u
 if [[ ! -x "${PX4_BIN}" || ! -f "${PX4_BUILD_DIR}/rootfs/gz_env.sh" ]]; then
   echo "PX4 SITL build not found: ${PX4_BIN}" >&2
   exit 2
+fi
+
+# In this PX4/Gazebo Garden setup the motor plugins must use the concrete
+# model instance namespace.  The camera experiment changed this to the
+# literal ``__model__`` token, which left the vehicle on the ground while the
+# motor topic still reported commands.  Validate the stock model before
+# spawning background processes so the error is immediate and visible.
+if [[ "${PX4_INSTANCE}" == "0" && "${PX4_SIM_MODEL}" == "gz_x500" ]]; then
+  MODEL_SDF="${PX4_MODEL_PATH:-${PX4_AUTOPILOT_DIR}/Tools/simulation/gz/models}/x500/model.sdf"
+  if [[ ! -f "${MODEL_SDF}" ]]; then
+    echo "PX4 x500 model not found: ${MODEL_SDF}" >&2
+    exit 2
+  fi
+  if ! grep -q '<robotNamespace>x500_0</robotNamespace>' "${MODEL_SDF}"; then
+    echo "PX4 x500 model namespace is invalid; expected x500_0 in ${MODEL_SDF}" >&2
+    echo "Restore the base model before running run_sim.sh (camera model is separate)." >&2
+    exit 2
+  fi
 fi
 
 # PX4 uses a local instance socket to prevent duplicate SITL instances. A
@@ -56,8 +76,14 @@ echo "Starting PX4 SITL (instance ${PX4_INSTANCE})"
 (
   export GZ_SIM_RESOURCE_PATH="${GZ_SIM_RESOURCE_PATH:-}"
   source "${PX4_BUILD_DIR}/rootfs/gz_env.sh"
+  # The camera workspace adds an external x500 model with the same model name.
+  # It has a different actuator/plugin layout and can make the stock PX4 x500
+  # spin motors without producing stable thrust.  The base SITL must resolve
+  # x500 from PX4's own model directory only.
+  MODEL_PATH="${PX4_MODEL_PATH:-${PX4_GZ_MODELS}}"
+  export GZ_SIM_RESOURCE_PATH="${MODEL_PATH}:${PX4_GZ_WORLDS}"
   export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
-  export PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500}"
+  export PX4_SIM_MODEL
   # PX4 starts the Gazebo GUI when HEADLESS is unset.  The old external
   # launcher treated HEADLESS=0 as still enabled, so launch PX4 directly.
   if [[ "${HEADLESS}" == "1" ]]; then

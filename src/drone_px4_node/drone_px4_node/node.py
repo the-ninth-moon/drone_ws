@@ -166,6 +166,11 @@ class DronePx4Node(Node):
         return response
 
     async def _takeoff_async(self, altitude: float):
+        # PX4 may deny the takeoff if the vehicle is not already armed.
+        # MAVSDKʼs action.takeoff() tries to arm internally, but the
+        # implicit arm often fails silently.  Explicitly arm first so that
+        # the operator does not need to call /drone/control/arm separately.
+        await self._connection.system.action.arm()
         await self._connection.system.action.set_takeoff_altitude(altitude)
         await self._connection.system.action.takeoff()
 

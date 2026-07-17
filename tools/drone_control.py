@@ -136,7 +136,15 @@ def start_flight(node: DroneControl, altitude: float) -> None:
 
 
 def shutdown(node: DroneControl) -> None:
-    node.publish_key("x")
+    # Ctrl-C may already have invalidated the ROS context.  Do not publish or
+    # create service clients after rclpy.shutdown(); that turns a clean exit
+    # into an RCLError traceback and can mask the actual flight result.
+    if not rclpy.ok():
+        return
+    try:
+        node.publish_key("x")
+    except Exception:
+        return
     state = node.state
     if state is None or not state.connected:
         return

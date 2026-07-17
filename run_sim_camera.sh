@@ -12,11 +12,16 @@ PX4_ROOT="${PX4_ROOT:-/home/nvidia/PX4}"
 PX4_INSTANCE="${PX4_INSTANCE:-0}"
 CONNECTION_URI="${CONNECTION_URI:-udpin://0.0.0.0:14540}"
 LOG_DIR="${LOG_DIR:-/tmp/drone_px4}"
+PX4_MODEL_PATH="${PX4_MODEL_PATH:-}"
 PX4_AUTOPILOT_DIR="${PX4_ROOT}/PX4-Autopilot"
 PX4_BUILD_DIR="${PX4_AUTOPILOT_DIR}/build/px4_sitl_default"
 PX4_BIN="${PX4_BUILD_DIR}/bin/px4"
 PX4_SOCKET="/tmp/px4-sock-${PX4_INSTANCE}"
 CAMERA_WS="${PX4_ROOT}/ros2_ws"
+CAMERA_MODEL_PATH="${PX4_MODEL_PATH:-${PX4_AUTOPILOT_DIR}/Tools/simulation/gz/models}"
+CAMERA_MODEL_NAME="x500_depth_${PX4_INSTANCE}"
+CAMERA_MODEL_OVERLAY="${LOG_DIR}/camera_models"
+CAMERA_X500_SDF="${CAMERA_MODEL_OVERLAY}/x500/model.sdf"
 mkdir -p "${LOG_DIR}"
 export ROS_LOG_DIR="${ROS_LOG_DIR:-${LOG_DIR}/ros}"
 mkdir -p "${ROS_LOG_DIR}"
@@ -34,6 +39,34 @@ if [[ ! -x "${PX4_BIN}" || ! -f "${PX4_BUILD_DIR}/rootfs/gz_env.sh" ]]; then
   echo "PX4 SITL build not found: ${PX4_BIN}" >&2
   exit 2
 fi
+
+if [[ "${PX4_INSTANCE}" == "0" && "${PX4_SIM_MODEL:-gz_x500_depth}" == "gz_x500_depth" ]]; then
+  CAMERA_MODEL_SDF="${CAMERA_MODEL_PATH}/x500_depth/model.sdf"
+  CAMERA_X500_SOURCE="${CAMERA_MODEL_PATH}/x500/model.sdf"
+  if [[ ! -f "${CAMERA_MODEL_SDF}" ]]; then
+    echo "PX4 depth camera model not found: ${CAMERA_MODEL_SDF}" >&2
+    exit 2
+  fi
+  if [[ ! -f "${CAMERA_X500_SOURCE}" ]] \
+      || ! grep -q '<robotNamespace>x500_0</robotNamespace>' "${CAMERA_X500_SOURCE}"; then
+    echo "PX4 base x500 model is not prepared with the x500_0 motor namespace:" >&2
+    echo "  ${CAMERA_X500_SOURCE}" >&2
+    exit 2
+  fi
+fi
+
+# x500_depth includes the base x500 model, but Gazebo names the resulting
+# vehicle x500_depth_<instance>.  Copy only the base model into a temporary
+# overlay and rewrite its motor namespace for this camera instance.  The
+# repository/PX4 base model is never modified, so run_sim.sh remains valid.
+mkdir -p "$(dirname "${CAMERA_X500_SDF}")"
+sed "s#<robotNamespace>x500_0</robotNamespace>#<robotNamespace>${CAMERA_MODEL_NAME}</robotNamespace>#g" \
+  "${CAMERA_MODEL_PATH}/x500/model.sdf" >"${CAMERA_X500_SDF}"
+cp "${CAMERA_MODEL_PATH}/x500/model.config" "$(dirname "${CAMERA_X500_SDF}")/model.config"
+for asset_dir in materials meshes thumbnails; do
+  ln -sfn "${CAMERA_MODEL_PATH}/x500/${asset_dir}" \
+    "${CAMERA_MODEL_OVERLAY}/x500/${asset_dir}"
+done
 
 # PX4 uses a local instance socket to prevent duplicate SITL instances.  A
 # forced/aborted launch can leave that socket behind even though no PX4
@@ -68,7 +101,12 @@ trap cleanup EXIT INT TERM
 echo "Starting PX4 SITL + depth camera (instance ${PX4_INSTANCE})"
 (
   export GZ_IP=127.0.0.1
+  # gz_env.sh appends to this variable and is sourced with nounset enabled.
+  export GZ_SIM_RESOURCE_PATH="${GZ_SIM_RESOURCE_PATH:-}"
   source "${PX4_BUILD_DIR}/rootfs/gz_env.sh"
+  # Keep the camera model deterministic.  The external PX4-gazebo-models tree
+  # may contain another x500_depth definition and must not override this one.
+  export GZ_SIM_RESOURCE_PATH="${CAMERA_MODEL_OVERLAY}:${CAMERA_MODEL_PATH}:${PX4_GZ_WORLDS}"
   export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
   export PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500_depth}"
   cd "${PX4_AUTOPILOT_DIR}"
@@ -80,6 +118,7 @@ PX4_PID=$!
 # Wait for the depth camera topic to appear in Gazebo before starting the
 # bridge, otherwise the bridge exits immediately.
 echo "Waiting for x500 depth camera model to spawn..."
+CAMERA_READY=0
 for _ in $(seq 1 30); do
   if ! kill -0 "${PX4_PID}" 2>/dev/null; then
     echo "PX4 SITL exited; see ${LOG_DIR}/px4_camera.log" >&2
@@ -87,10 +126,15 @@ for _ in $(seq 1 30); do
   fi
   if gz topic -l 2>/dev/null | grep -q "depth_camera"; then
     echo "depth camera model ready"
+    CAMERA_READY=1
     break
   fi
   sleep 2
 done
+if [[ "${CAMERA_READY}" != "1" ]]; then
+  echo "Depth camera topic did not appear; see ${LOG_DIR}/px4_camera.log" >&2
+  exit 1
+fi
 
 echo "Starting camera bridge (Gazebo → ROS 2)"
 ros2 run gz_camera_bridge gz_camera_bridge_node \
