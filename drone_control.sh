@@ -6,4 +6,4 @@ export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
 source /opt/ros/humble/setup.bash
 source "${ROOT_DIR}/install/setup.bash"
 set -u
-exec python3 "${ROOT_DIR}/tools/drone_control.py" "$@"
+exec python3 "${ROOT_DIR}/tools/simple_test/drone_control.py" "$@"

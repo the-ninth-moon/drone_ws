@@ -1,0 +1,71 @@
+"""Entry-point for the PX4 onboard phone-bridge.
+
+Usage::
+
+    python3 -m drone_client --config tools/drone_client/config.yaml
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+import rclpy
+from rclpy.executors import ExternalShutdownException
+
+
+def _load_config(path: str) -> dict:
+    """Load a YAML configuration file (requires PyYAML)."""
+    try:
+        import yaml
+    except ImportError:
+        print("PyYAML is required; install with: pip install pyyaml", file=sys.stderr)
+        raise SystemExit(2)
+
+    with open(path, "r", encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="PX4 onboard phone bridge (UDP ↔ ROS 2 /drone/*)"
+    )
+    parser.add_argument(
+        "--config",
+        default="tools/drone_client/config.yaml",
+        help="path to YAML configuration (default: tools/drone_client/config.yaml)",
+    )
+    args = parser.parse_args()
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+    )
+
+    config = _load_config(args.config)
+
+    # Resolve tools/ on sys.path so the drone_client package is importable
+    # when run as ``python3 -m drone_client`` from the workspace root.
+    _tools = str(Path(__file__).resolve().parent.parent)
+    if _tools not in sys.path:
+        sys.path.insert(0, _tools)
+
+    from drone_client.drone_bridge import DroneBridge  # noqa: E402
+
+    rclpy.init()
+    node = DroneBridge(config)
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
