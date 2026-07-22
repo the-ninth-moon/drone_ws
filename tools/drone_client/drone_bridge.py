@@ -103,6 +103,7 @@ class DroneBridge(Node):
 
         # --- velocity tracking ------------------------------------------------
         self._last_velocity_seq: int = -1
+        self._last_velocity_session: str | None = None
         self._last_velocity_time: float = 0.0
 
         # --- hello tracking ---------------------------------------------------
@@ -281,7 +282,7 @@ class DroneBridge(Node):
         elif msg_type == "control_acquire":
             self._handle_control_acquire(sender_session, sender_seq)
         elif msg_type == "control_release":
-            self._handle_control_release(sender_session)
+            self._handle_control_release(sender_session, sender_seq)
         elif msg_type == "action":
             self._handle_action(sender_session, sender_seq, data)
         elif msg_type == "velocity_body":
@@ -316,6 +317,7 @@ class DroneBridge(Node):
 
     def _handle_control_acquire(self, session_id: str, sequence: int) -> None:
         """Process a control_acquire request."""
+        self._send_command_ack(session_id, sequence)
         if self._lease.acquire(session_id):
             _logger.info("control acquired by %s", session_id[:8])
             self._send(
@@ -344,48 +346,49 @@ class DroneBridge(Node):
                 )
             )
 
-    def _handle_control_release(self, session_id: str) -> None:
+    def _handle_control_release(self, session_id: str, sequence: int) -> None:
         """Release control for *session_id*."""
-        self._lease.release(session_id)
-        self._publish_zero_velocity()
-        _logger.info("control released by %s", session_id[:8])
+        holder = self._lease.holder
+        release_allowed = holder is None or holder == session_id
+        self._send_command_ack(session_id, sequence)
+        if release_allowed:
+            self._lease.release(session_id)
+            self._publish_zero_velocity()
+            _logger.info("control released by %s", session_id[:8])
+        self._send_action_result(
+            session_id,
+            sequence,
+            release_allowed,
+            "control released" if release_allowed else "control lease held by another session",
+        )
 
     def _handle_action(self, session_id: str, sequence: int, data: dict) -> None:
         """Handle a discrete action (arm, takeoff, land, etc.)."""
         action = data.get("action", "")
         params = {k: v for k, v in data.items() if k != "action"}
 
-        ack_ok, result_ok, message = self._commands.execute(
-            session_id, sequence, action, params
+        ack_ok, immediate_result = self._commands.execute_async(
+            session_id,
+            sequence,
+            action,
+            params,
+            lambda success, message: self._send_action_result(
+                session_id, sequence, success, message
+            ),
         )
 
         if ack_ok:
-            self._send(
-                encode_command_ack(
-                    self._drone_id,
-                    self._session_id,
-                    self._next_seq(),
-                    request_session_id=session_id,
-                    request_sequence=sequence,
-                )
-            )
+            self._send_command_ack(session_id, sequence)
 
-        # Always send a result — even failures get a command_result.
-        self._send(
-            encode_command_result(
-                self._drone_id,
-                self._session_id,
-                self._next_seq(),
-                request_session_id=session_id,
-                request_sequence=sequence,
-                success=result_ok,
-                message=message,
-            )
-        )
+        # Validation failures and cached results can complete immediately.
+        # Service-backed commands return through the async completion callback.
+        if immediate_result is not None:
+            result_ok, message = immediate_result
+            self._send_action_result(session_id, sequence, result_ok, message)
 
         _logger.info(
-            "action %s seq=%d → ack=%s result=%s (%s)",
-            action, sequence, ack_ok, result_ok, message,
+            "action %s seq=%d → ack=%s pending=%s",
+            action, sequence, ack_ok, immediate_result is None,
         )
 
     def _handle_velocity_body(self, session_id: str, sequence: int, data: dict) -> None:
@@ -393,6 +396,12 @@ class DroneBridge(Node):
         # Must hold the control lease.
         if not self._lease.is_held_by(session_id):
             return
+
+        # Android creates a new session and restarts its sequence counter when
+        # its UDP service restarts.  Sequence ordering is therefore per session.
+        if session_id != self._last_velocity_session:
+            self._last_velocity_session = session_id
+            self._last_velocity_seq = -1
 
         # Monotonically increasing sequence (ignore stale / out-of-order).
         if sequence <= self._last_velocity_seq:
@@ -432,6 +441,32 @@ class DroneBridge(Node):
 
         self._last_velocity_seq = sequence
         self._last_velocity_time = time.monotonic()
+
+    def _send_command_ack(self, session_id: str, sequence: int) -> None:
+        self._send(
+            encode_command_ack(
+                self._drone_id,
+                self._session_id,
+                self._next_seq(),
+                request_session_id=session_id,
+                request_sequence=sequence,
+            )
+        )
+
+    def _send_action_result(
+        self, session_id: str, sequence: int, success: bool, message: str
+    ) -> None:
+        self._send(
+            encode_command_result(
+                self._drone_id,
+                self._session_id,
+                self._next_seq(),
+                request_session_id=session_id,
+                request_sequence=sequence,
+                success=success,
+                message=message,
+            )
+        )
 
     # ------------------------------------------------------------------
     # Velocity helpers

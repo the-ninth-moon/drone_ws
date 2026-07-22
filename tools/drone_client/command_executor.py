@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import OrderedDict
-from typing import Any
+from typing import Any, Callable
 
 from rclpy.node import Node
 from std_srvs.srv import SetBool, Trigger
@@ -46,6 +46,11 @@ class CommandExecutor:
         self._node = node
         self._lease = lease
         self._telemetry = telemetry
+        # Keep clients alive so ROS graph discovery happens before the first
+        # phone command instead of creating a client and checking it instantly.
+        self._clients: dict[tuple[type, str], Any] = {
+            key: node.create_client(*key) for key in set(_ACTION_MAP.values())
+        }
         # OrderedDict as a simple LRU; keys are "session_id:sequence".
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
@@ -53,51 +58,88 @@ class CommandExecutor:
     # Public API — called from the incoming-message handler
     # ------------------------------------------------------------------
 
-    def execute(
+    def execute_async(
         self,
         session_id: str,
         sequence: int,
         action: str,
         params: dict[str, Any],
-    ) -> tuple[bool, bool, str]:
-        """Validate, deduplicate and dispatch *action*.
+        on_result: Callable[[bool, str], None],
+    ) -> tuple[bool, tuple[bool, str] | None]:
+        """Validate, deduplicate and dispatch *action* without blocking ROS.
 
-        Returns ``(ack_ok, result_ok, message)``.
-          - ``ack_ok``: True when ``command_ack`` should be sent.
-          - ``result_ok``: True when the ROS service returned success.
-          - ``message``: human-readable detail.
+        Returns ``(ack_ok, immediate_result)``.  A ``None`` immediate result
+        means the service request is in flight and ``on_result`` will be called
+        later.  Keeping this callback non-blocking is essential: this object is
+        invoked from the node's executor thread, which must remain free to
+        receive the ROS service response and run telemetry/UDP timers.
         """
         # --- 1. Known action? -------------------------------------------------
         if action not in _ACTION_MAP:
-            return False, False, f"unknown action: {action}"
+            return False, (False, f"unknown action: {action}")
 
-        # --- 2. Control lease check -------------------------------------------
-        if not self._lease.is_held_by(session_id):
-            return False, False, "control lease not held"
-
-        # --- 3. Dedup ---------------------------------------------------------
+        # --- 2. Dedup ---------------------------------------------------------
+        # Check before current state/lease validation so a retry can retrieve
+        # the original cached outcome even if vehicle state changed meanwhile.
         dedup_key = f"{session_id}:{sequence}"
         cached = self._cache.get(dedup_key)
         if cached is not None:
             _logger.debug("dedup hit: %s", dedup_key)
-            return cached["ack_sent"], cached["result_ok"], cached["message"]
+            self._cache.move_to_end(dedup_key)
+            if cached["complete"]:
+                return True, (cached["result_ok"], cached["message"])
+            return True, None
+
+        # --- 3. Control lease check -------------------------------------------
+        if not self._lease.is_held_by(session_id):
+            return False, (False, "control lease not held")
 
         # --- 4. State pre-checks ----------------------------------------------
         ok, msg = self._check_state(action, params)
         if not ok:
-            self._store(dedup_key, True, False, msg)
-            return True, False, msg
+            self._store_complete(dedup_key, False, msg)
+            return True, (False, msg)
 
         # --- 5. Execute ROS 2 service -----------------------------------------
         service_type, service_name = _ACTION_MAP[action]
         request = self._build_request(action, params)
         if request is None:
-            self._store(dedup_key, True, False, f"invalid params for {action}")
-            return True, False, f"invalid params for {action}"
+            message = f"invalid params for {action}"
+            self._store_complete(dedup_key, False, message)
+            return True, (False, message)
 
-        result_ok, message = self._call_service(service_type, service_name, request)
-        self._store(dedup_key, True, result_ok, message)
-        return True, result_ok, message
+        node = self._node
+        if node is None:
+            message = "ROS node not ready"
+            self._store_complete(dedup_key, False, message)
+            return True, (False, message)
+
+        client = self._clients[(service_type, service_name)]
+        if not client.service_is_ready():
+            message = f"service unavailable: {service_name}"
+            self._store_complete(dedup_key, False, message)
+            return True, (False, message)
+
+        self._store_pending(dedup_key)
+        try:
+            future = client.call_async(request)
+        except Exception as exc:  # noqa: BLE001
+            message = str(exc)
+            self._store_complete(dedup_key, False, message)
+            return True, (False, message)
+
+        def finish(done_future: Any) -> None:
+            try:
+                result = done_future.result()
+                result_ok, message = self._decode_result(result, service_name)
+            except Exception as exc:  # noqa: BLE001
+                result_ok, message = False, str(exc)
+
+            self._store_complete(dedup_key, result_ok, message)
+            on_result(result_ok, message)
+
+        future.add_done_callback(finish)
+        return True, None
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -164,30 +206,8 @@ class CommandExecutor:
             return req
         return None
 
-    def _call_service(
-        self,
-        service_type: type,
-        name: str,
-        request: Any,
-        timeout: float = 10.0,
-    ) -> tuple[bool, str]:
-        """Synchronous ROS 2 service call.
-
-        Uses ``Client.call()`` (Humble+) which does its own internal spinning
-        so it is safe to invoke from within a timer callback.
-        """
-        node = self._node
-        if node is None:
-            return False, "ROS node not ready"
-        client = node.create_client(service_type, name)
-        if not client.wait_for_service(timeout_sec=3.0):
-            return False, f"service unavailable: {name}"
-
-        try:
-            result = client.call(request)
-        except Exception as exc:  # noqa: BLE001
-            return False, str(exc)
-
+    @staticmethod
+    def _decode_result(result: Any, name: str) -> tuple[bool, str]:
         if result is None:
             return False, f"service returned null: {name}"
 
@@ -197,16 +217,29 @@ class CommandExecutor:
             return result.success, result.message
         return True, "ok"
 
-    def _store(self, key: str, ack_sent: bool, result_ok: bool, message: str) -> None:
-        """Cache a result and evict the oldest entry if the cache is full."""
-        if len(self._cache) >= _MAX_CACHE:
-            self._cache.popitem(last=False)
+    def _store_pending(self, key: str) -> None:
         self._cache[key] = {
-            "ack_sent": ack_sent,
+            "complete": False,
+            "result_ok": False,
+            "message": "pending",
+            "stored_at": time.monotonic(),
+        }
+        self._evict_cache()
+
+    def _store_complete(self, key: str, result_ok: bool, message: str) -> None:
+        """Cache a result and evict the oldest entry if the cache is full."""
+        self._cache[key] = {
+            "complete": True,
             "result_ok": result_ok,
             "message": message,
             "stored_at": time.monotonic(),
         }
+        self._cache.move_to_end(key)
+        self._evict_cache()
+
+    def _evict_cache(self) -> None:
+        while len(self._cache) > _MAX_CACHE:
+            self._cache.popitem(last=False)
         # Lazy TTL eviction — clean on each store.
         cutoff = time.monotonic() - _CACHE_TTL_S
         stale = [k for k, v in self._cache.items() if v["stored_at"] < cutoff]
