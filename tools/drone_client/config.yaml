@@ -1,6 +1,6 @@
 drone_client:
   drone_id: "px4-drone-01"
-  phone_host: "192.168.43.1"
+  phone_host: "192.168.1.109"
   phone_port: 8081
   local_port: 0
   hello_interval_s: 1.0
