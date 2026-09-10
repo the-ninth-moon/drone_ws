@@ -112,6 +112,8 @@ class DronePx4Node(Node):
                 self._snapshot.quaternion = value
             elif name == "attitude_euler":
                 self._snapshot.euler = value
+            elif name == "imu":
+                self._snapshot.imu = value
             elif hasattr(self._snapshot, name):
                 setattr(self._snapshot, name, value)
 

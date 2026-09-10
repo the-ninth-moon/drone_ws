@@ -21,6 +21,7 @@ class MavsdkConnection:
         self.system = None
         self._tasks = []
         self._main_task = None
+        self._telemetry_event = None
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._thread_main, name="mavsdk-loop", daemon=True)
@@ -38,8 +39,12 @@ class MavsdkConnection:
             self._loop.close()
 
     async def _run(self) -> None:
+        backoff = 1.0
+        max_backoff = 16.0
         while not self._stop.is_set():
             self.system = System()
+            telemetry_event = asyncio.Event()
+            self._telemetry_event = telemetry_event
             try:
                 await self.system.connect(system_address=self.uri)
                 connected = False
@@ -54,7 +59,6 @@ class MavsdkConnection:
                     asyncio.create_task(self._watch_connection()),
                     asyncio.create_task(self._watch("position", self.system.telemetry.position)),
                     asyncio.create_task(self._watch("position_velocity_ned", self.system.telemetry.position_velocity_ned)),
-                    asyncio.create_task(self._watch("velocity_ned", self.system.telemetry.velocity_ned)),
                     asyncio.create_task(self._watch("attitude_quaternion", self.system.telemetry.attitude_quaternion)),
                     asyncio.create_task(self._watch("attitude_euler", self.system.telemetry.attitude_euler)),
                     asyncio.create_task(self._watch("imu", self.system.telemetry.imu)),
@@ -64,22 +68,37 @@ class MavsdkConnection:
                     asyncio.create_task(self._watch("in_air", self.system.telemetry.in_air)),
                     asyncio.create_task(self._watch("landed_state", self.system.telemetry.landed_state)),
                     asyncio.create_task(self._watch("flight_mode", self.system.telemetry.flight_mode)),
+                    asyncio.create_task(self._telemetry_watchdog(telemetry_event)),
                 ]
-                # A disconnect task ending tears down the remaining telemetry
-                # streams and enters the reconnect backoff below.
+                # Any task ending (disconnect, stream failure, or telemetry
+                # watchdog timeout) tears down the remaining streams and
+                # enters the reconnect backoff below.
                 await asyncio.wait(self._tasks, return_when=asyncio.FIRST_COMPLETED)
             except asyncio.CancelledError:
                 return
             except Exception as exc:  # noqa: BLE001
                 self._logger.warning(f"MAVSDK connection attempt failed: {exc}")
             finally:
+                self._telemetry_event = None
                 await self._cancel_tasks()
                 await self._close_grpc_channel()
                 if self.system is not None:
                     self.system._stop_mavsdk_server()
                 self._on_connection(False, "disconnected")
             if not self._stop.is_set():
-                await asyncio.sleep(1.0)
+                self._logger.info(f"reconnecting in {backoff:.1f}s...")
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, max_backoff)
+
+    async def _telemetry_watchdog(self, event: asyncio.Event) -> None:
+        """Force a reconnect if no telemetry arrives within 5 seconds."""
+        while not self._stop.is_set():
+            try:
+                await asyncio.wait_for(event.wait(), timeout=5.0)
+                event.clear()
+            except asyncio.TimeoutError:
+                self._logger.warning("no telemetry received for 5s, forcing reconnect")
+                return
 
     async def _watch_connection(self) -> None:
         async for state in self.system.core.connection_state():
@@ -116,6 +135,9 @@ class MavsdkConnection:
             async for value in stream_factory():
                 if self._stop.is_set():
                     return
+                event = self._telemetry_event
+                if event is not None:
+                    event.set()
                 self._on_telemetry(name, value)
         except asyncio.CancelledError:
             return
