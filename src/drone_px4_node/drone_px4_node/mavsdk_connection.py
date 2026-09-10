@@ -93,8 +93,7 @@ class MavsdkConnection:
                 self._telemetry_event = None
                 await self._cancel_tasks()
                 await self._close_grpc_channel()
-                if self.system is not None:
-                    self.system._stop_mavsdk_server()
+                self._reap_server()
                 self._on_connection(False, "disconnected")
             if not self._stop.is_set():
                 self._logger.info(f"reconnecting in {backoff:.1f}s...")
@@ -187,6 +186,24 @@ class MavsdkConnection:
             return None
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop)
 
+    def _reap_server(self) -> None:
+        """Stop the mavsdk_server subprocess and reap it.
+
+        ``System._stop_mavsdk_server()`` only sends SIGKILL; without a
+        ``wait()`` the terminated child stays a zombie and every reconnect
+        leaks one PID.  Capture the process before the call (which resets
+        ``_server_process``) and reap it afterwards.
+        """
+        if self.system is None:
+            return
+        process = getattr(self.system, "_server_process", None)
+        self.system._stop_mavsdk_server()
+        if process is not None:
+            try:
+                process.wait(timeout=2.0)
+            except Exception as exc:  # noqa: BLE001
+                self._logger.debug(f"mavsdk_server reap completed with: {exc}")
+
     def stop(self) -> None:
         self._stop.set()
         if self._loop and self._loop.is_running() and not self._loop.is_closed():
@@ -200,8 +217,7 @@ class MavsdkConnection:
                 # closing the channel and MAVSDK server.
                 await asyncio.sleep(0)
                 await self._close_grpc_channel()
-                if self.system is not None:
-                    self.system._stop_mavsdk_server()
+                self._reap_server()
 
             future = asyncio.run_coroutine_threadsafe(shutdown_loop(), self._loop)
             try:
