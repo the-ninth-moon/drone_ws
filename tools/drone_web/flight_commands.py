@@ -72,6 +72,26 @@ class FlightCommands:
         _logger.info("offboard(%s) -> %s / %s", enabled, ok, msg)
         return ok, msg
 
+    def reboot(self) -> tuple[bool, str]:
+        """Reboot the flight controller.
+
+        Only permitted while disarmed on the ground; the node rejects the
+        request otherwise.
+        """
+        from std_srvs.srv import Trigger
+
+        state = self._bridge.get_state()
+        if not state.connected:
+            return False, "PX4 is not connected"
+        if state.in_air or state.armed:
+            return False, "disarm and land before rebooting the flight controller"
+        self._bridge.stop_velocity()
+        ok, msg = self._bridge.call_service(
+            Trigger, "/drone/control/reboot", Trigger.Request(), timeout=5.0
+        )
+        _logger.info("reboot() -> %s / %s", ok, msg)
+        return ok, msg
+
     # ------------------------------------------------------------------
     # Composite workflow — one-button takeoff
     # ------------------------------------------------------------------

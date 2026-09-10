@@ -35,6 +35,7 @@ document.addEventListener("DOMContentLoaded", () => {
     posZ:       document.getElementById("pos-z"),
     btnTakeoff: document.getElementById("btn-takeoff"),
     btnLand:    document.getElementById("btn-land"),
+    btnReboot:  document.getElementById("btn-reboot"),
     dirButtons: document.querySelectorAll(".dir-btn"),
   };
 
@@ -83,6 +84,7 @@ function updateStatusBar(s) {
 function updateButtonStates(s) {
   els.btnTakeoff.disabled = !s.connected || s.in_air;
   els.btnLand.disabled = !s.connected || s.landed;
+  els.btnReboot.disabled = !s.connected || s.in_air || s.armed;
 }
 
 // -----------------------------------------------------------------------
@@ -190,6 +192,17 @@ function initActionButtons() {
         if (!data.success) alert("Land failed: " + data.message);
       })
       .catch(() => alert("Land request failed — check server"));
+  });
+
+  els.btnReboot.addEventListener("click", () => {
+    if (!confirm("Reboot the flight controller? The link will drop briefly.")) return;
+    els.btnReboot.disabled = true;
+    fetch("/api/reboot", { method: "POST" })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!data.success) alert("Reboot failed: " + data.message);
+      })
+      .catch(() => alert("Reboot request failed — check server"));
   });
 }
 

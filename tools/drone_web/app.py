@@ -14,6 +14,7 @@ Endpoint summary
 ``GET  /api/state/stream``  – SSE stream of ``FlightSnapshot`` JSON
 ``POST /api/takeoff``       – one-shot auto-takeoff
 ``POST /api/land``          – land + disarm
+``POST /api/reboot``        – reboot the flight controller (ground only)
 ``POST /api/velocity``      – publish ``{x, y, z, yaw}`` to ``/drone/cmd_vel``
 """
 
@@ -157,6 +158,12 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
     def api_land():
         """Stop velocity, land, and disarm."""
         ok, msg = flight.shutdown_sequence()
+        return jsonify({"success": ok, "message": msg})
+
+    @app.route("/api/reboot", methods=["POST"])
+    def api_reboot():
+        """Reboot the flight controller (only allowed while disarmed on ground)."""
+        ok, msg = flight.reboot()
         return jsonify({"success": ok, "message": msg})
 
     @app.route("/api/velocity", methods=["POST"])

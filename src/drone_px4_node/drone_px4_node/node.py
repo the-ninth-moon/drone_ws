@@ -51,10 +51,12 @@ class DronePx4Node(Node):
         self.declare_parameter("command_timeout_s", 0.3)
         self.declare_parameter("max_speed_m_s", 3.0)
         self.declare_parameter("max_yaw_rate_rad_s", 1.5)
+        self.declare_parameter("simulation", False)
         uri = self.get_parameter("connection_uri").get_parameter_value().string_value
         timeout = self.get_parameter("command_timeout_s").value
         max_speed = self.get_parameter("max_speed_m_s").value
         max_yaw = self.get_parameter("max_yaw_rate_rad_s").value
+        self._simulation = self.get_parameter("simulation").get_parameter_value().bool_value
 
         self._lock = threading.Lock()
         self._snapshot = Snapshot()
@@ -73,6 +75,7 @@ class DronePx4Node(Node):
         self.takeoff_srv = self.create_service(Takeoff, "/drone/control/takeoff", self._takeoff)
         self.land_srv = self.create_service(Trigger, "/drone/control/land", self._land)
         self.offboard_srv = self.create_service(SetBool, "/drone/control/offboard", self._offboard_control)
+        self.reboot_srv = self.create_service(Trigger, "/drone/control/reboot", self._reboot)
         self.create_timer(0.05, self._publish_state)
         self.create_timer(0.1, self._publish_telemetry)
 
@@ -193,6 +196,26 @@ class DronePx4Node(Node):
             response.message = "PX4 is not connected"
             return response
         future = self._connection.submit(self._offboard.start() if request.data else self._offboard.stop())
+        response.success, response.message = self._result(future, timeout=5.0)
+        return response
+
+    def _reboot(self, _request, response):
+        if self._simulation:
+            response.success = False
+            response.message = (
+                "flight controller reboot is not supported in simulation (SITL)"
+            )
+            return response
+        if not self._snapshot.connected or self._connection.system is None:
+            response.success = False
+            response.message = "PX4 is not connected"
+            return response
+        if self._snapshot.in_air or self._snapshot.armed:
+            response.success = False
+            response.message = "refusing to reboot while armed or airborne; disarm first"
+            return response
+        self._commands.clear()
+        future = self._connection.submit(self._connection.system.action.reboot())
         response.success, response.message = self._result(future, timeout=5.0)
         return response
 

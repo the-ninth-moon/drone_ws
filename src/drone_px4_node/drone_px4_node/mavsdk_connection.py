@@ -9,6 +9,13 @@ from mavsdk import System
 
 
 class MavsdkConnection:
+    # If PX4 does not report a connection within this many seconds the
+    # attempt is abandoned and the mavsdk_server is rebuilt.  This is what
+    # lets the node recover after a flight-controller reboot, when the USB
+    # serial device disappears and re-enumerates (possibly as a different
+    # ttyACM node) and a stale mavsdk_server would otherwise wait forever.
+    CONNECT_TIMEOUT_S = 10.0
+
     def __init__(self, uri: str, on_telemetry: Callable[[str, object], None], on_connection: Callable[[bool, str], None]):
         self.uri = uri
         self._on_telemetry = on_telemetry
@@ -46,15 +53,19 @@ class MavsdkConnection:
             telemetry_event = asyncio.Event()
             self._telemetry_event = telemetry_event
             try:
-                await self.system.connect(system_address=self.uri)
-                connected = False
-                async for state in self.system.core.connection_state():
-                    if state.is_connected:
-                        connected = True
-                        self._on_connection(True, f"connected to {self.uri}")
-                        break
-                if not connected:
-                    raise RuntimeError("connection stream ended before PX4 connected")
+                # ``System.connect()`` blocks forever when the serial device
+                # is absent (e.g. mid USB re-enumeration after a reboot), so
+                # bound it as well and rebuild the mavsdk_server on timeout.
+                await asyncio.wait_for(
+                    self.system.connect(system_address=self.uri),
+                    timeout=self.CONNECT_TIMEOUT_S,
+                )
+                if not await self._wait_for_connection():
+                    raise RuntimeError(
+                        f"PX4 did not connect within {self.CONNECT_TIMEOUT_S:.0f}s"
+                    )
+                backoff = 1.0
+                self._on_connection(True, f"connected to {self.uri}")
                 self._tasks = [
                     asyncio.create_task(self._watch_connection()),
                     asyncio.create_task(self._watch("position", self.system.telemetry.position)),
@@ -90,6 +101,26 @@ class MavsdkConnection:
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, max_backoff)
 
+    async def _wait_for_connection(self) -> bool:
+        """Wait up to ``CONNECT_TIMEOUT_S`` for PX4 to report connected.
+
+        A stale ``mavsdk_server`` attached to a vanished serial device never
+        reports connected, so bounding the wait lets ``_run`` tear it down and
+        retry instead of hanging until the process is restarted.
+        """
+        async def _watch() -> bool:
+            async for state in self.system.core.connection_state():
+                if self._stop.is_set():
+                    return False
+                if state.is_connected:
+                    return True
+            return False
+
+        try:
+            return await asyncio.wait_for(_watch(), timeout=self.CONNECT_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return False
+
     async def _telemetry_watchdog(self, event: asyncio.Event) -> None:
         """Force a reconnect if no telemetry arrives within 5 seconds."""
         while not self._stop.is_set():
@@ -101,12 +132,18 @@ class MavsdkConnection:
                 return
 
     async def _watch_connection(self) -> None:
-        async for state in self.system.core.connection_state():
-            if self._stop.is_set():
-                return
-            if not state.is_connected:
-                self._on_connection(False, "disconnected")
-                return
+        try:
+            async for state in self.system.core.connection_state():
+                if self._stop.is_set():
+                    return
+                if not state.is_connected:
+                    self._on_connection(False, "disconnected")
+                    return
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:  # noqa: BLE001
+            if not self._stop.is_set():
+                self._logger.warning(f"connection state stream stopped: {exc}")
 
     async def _cancel_tasks(self) -> None:
         tasks = list(self._tasks)

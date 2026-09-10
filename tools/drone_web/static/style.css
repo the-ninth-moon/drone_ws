@@ -141,3 +141,17 @@ body {
 .land { background: #b33a3a; color: #fff; }
 .land:hover { background: #cc4444; }
 .land:disabled { background: #3a2a2a; color: #668; cursor: not-allowed; }
+
+/* ---------------------------------------------------------------------
+   Maintenance
+   --------------------------------------------------------------------- */
+
+#maintenance {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.reboot { background: #3a3a5a; color: #ccd6ff; }
+.reboot:hover { background: #4a4a70; }
+.reboot:disabled { background: #2a2a3a; color: #556; cursor: not-allowed; }

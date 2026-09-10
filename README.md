@@ -42,7 +42,7 @@ drone_px4_node (MAVSDK + ROS 2)
         ├── /drone/telemetry/odometry, imu, gps/fix, battery
         ├── /drone/state
         ├── /drone/cmd_vel
-        └── /drone/control/arm, takeoff, land, offboard
+        └── /drone/control/arm, takeoff, land, offboard, reboot
              ▲
        drone_control / drone_web / YOPO / 上位机
 ```

@@ -4,3 +4,4 @@ drone_px4_node:
     command_timeout_s: 0.3
     max_speed_m_s: 3.0
     max_yaw_rate_rad_s: 1.5
+    simulation: true
