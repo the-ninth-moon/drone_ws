@@ -29,6 +29,7 @@ HEADLESS=1 ./run_sim.sh  # 无头模式
 |---|---|
 | `./drone_control.sh` | 终端键盘控制，按 T 自动起飞，WASD 飞行，L 降落 |
 | `./drone_web.sh` | Flask Web 面板，8 方向按钮（按下持续/松开停止），一键起飞/降落 |
+| `./start_fly_hardware_with_web.sh` | 实机：一条命令同时启动飞控连接和 Web 面板 |
 | `tools/sitl_flow_test.py` | SITL 自动化回归测试 |
 
 ## 架构
