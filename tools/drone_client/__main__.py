@@ -37,6 +37,15 @@ def main() -> int:
         default="tools/drone_client/config.yaml",
         help="path to YAML configuration (default: tools/drone_client/config.yaml)",
     )
+    parser.add_argument(
+        "--hub-host",
+        help="override the reviewed config Hub host (for the V1 launcher script)",
+    )
+    parser.add_argument(
+        "--hub-port",
+        type=int,
+        help="override the reviewed config Hub UDP port (for the V1 launcher script)",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -45,6 +54,13 @@ def main() -> int:
     )
 
     config = _load_config(args.config)
+    agent_config = config.get("drone_client")
+    if not isinstance(agent_config, dict):
+        agent_config = config
+    if args.hub_host is not None:
+        agent_config["hub_host"] = args.hub_host
+    if args.hub_port is not None:
+        agent_config["hub_port"] = args.hub_port
 
     # Resolve tools/ on sys.path so the drone_client package is importable
     # when run as ``python3 -m drone_client`` from the workspace root.

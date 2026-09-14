@@ -18,6 +18,9 @@ source install/setup.bash
 ./run_sim.sh          # 默认 Gazebo GUI
 HEADLESS=1 ./run_sim.sh  # 无头模式
 
+# V1 网页控制：先在 drone_server 启动 Hub，再在此终端启动同一份 V1 agent
+./start_connect_server
+
 # 控制方式
 ./drone_control.sh    # 终端 WASD 控制（推荐）
 ./drone_web.sh        # Web 浏览器控制面板 → http://localhost:8000
@@ -29,6 +32,7 @@ HEADLESS=1 ./run_sim.sh  # 无头模式
 |---|---|
 | `./drone_control.sh` | 终端键盘控制，按 T 自动起飞，WASD 飞行，L 降落 |
 | `./drone_web.sh` | Flask Web 面板，8 方向按钮（按下持续/松开停止），一键起飞/降落 |
+| `./start_connect_server` | UDP Control Protocol V1 agent；连接新的 drone_server Hub，仿真和实机共用 |
 | `./start_fly_hardware_with_web.sh` | 实机：一条命令同时启动飞控连接和 Web 面板 |
 | `./stop_fly_hardware_with_web.sh` | 只停止当前实机连接和 Web 面板（保留开机自启） |
 | `./disable_fly_hardware_autostart.sh` | 取消开机自启（停止服务并禁用自启） |
@@ -66,3 +70,4 @@ docs/                    # 开发指南、使用说明、开发日志、架构/�
 ```
 
 详细文档见 [docs/开发指南.md](docs/开发指南.md) 和 [docs/使用说明.md](docs/使用说明.md)。
+新的 V1 网页入口位于 `drone_server`，不要用旧 `drone_web.sh` 进行 V1 联调。

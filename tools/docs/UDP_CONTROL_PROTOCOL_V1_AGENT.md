@@ -41,3 +41,22 @@ PYTHONPATH=tools python3 -m drone_client.v1_test_controller --port 8081 --drone-
 ```
 
 控制顺序为：`acquire` → `arm` → `takeoff 2` → 确认状态达到目标高度 → `velocity_control_start` → `velocity ...` → `land` → `disarm` → `release`。`takeoff` 绝不会隐式 arm。
+
+## 统一启动入口
+
+在 `drone_ws` 根目录使用：
+
+```bash
+./start_connect_server
+```
+
+它启动的就是上述 V1 agent；SITL 和实机使用完全相同的 UDP V1、ROS 接口和控制
+逻辑。启动前只需保证相应的 SITL 或实机 PX4/ROS 栈已经运行。
+
+脚本顶部的 `V1_HUB_HOST` 与 `V1_HUB_PORT` 是唯一需要为连接目标修改的默认值：本机
+SITL 为 `127.0.0.1:8081`，实机或另一台局域网 Hub 则填 Hub 的 LAN IP 和 UDP 端口。
+也可不修改文件而临时覆盖：
+
+```bash
+V1_HUB_HOST=192.168.1.10 V1_HUB_PORT=8081 ./start_connect_server
+```
