@@ -307,6 +307,21 @@ class TelemetryReporter:
             return self._relative_altitude_m if self._state_received_at is not None else None
 
     @property
+    def failsafe(self) -> bool | None:
+        with self._lock:
+            return self._failsafe if self._failsafe_known else None
+
+    @property
+    def vertical_speed_enu_m_s(self) -> float | None:
+        """Return fresh ENU vertical speed when odometry is available."""
+        with self._lock:
+            age_ms = self._age_ms(self._odom_received_at)
+            if age_ms is None or age_ms > 1000 or self._velocity_enu is None:
+                return None
+            value = self._velocity_enu.get("up")
+            return value if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+    @property
     def state_is_fresh(self) -> bool:
         with self._lock:
             age_ms = self._age_ms(self._state_received_at)

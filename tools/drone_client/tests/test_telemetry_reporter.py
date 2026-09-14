@@ -30,3 +30,12 @@ class BatteryTelemetryTests(unittest.TestCase):
         self.assertIsNone(data["voltage_v"])
         self.assertEqual(data["current_a"], 1.5)
         self.assertIsNone(data["remaining_percent"])
+
+    def test_vertical_speed_requires_fresh_finite_odometry(self) -> None:
+        with self.reporter._lock:
+            self.reporter._velocity_enu = {"east": 0.0, "north": 0.0, "up": 0.12}
+            self.reporter._odom_received_at = time.monotonic()
+        self.assertEqual(self.reporter.vertical_speed_enu_m_s, 0.12)
+        with self.reporter._lock:
+            self.reporter._velocity_enu["up"] = math.nan
+        self.assertIsNone(self.reporter.vertical_speed_enu_m_s)

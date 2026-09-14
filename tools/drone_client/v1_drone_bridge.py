@@ -24,6 +24,7 @@ from .telemetry_reporter import TelemetryReporter
 from .udp_transport import UdpTransport
 from .v1_agent_state import V1AgentState
 from .v1_command_executor import Result, V1CommandExecutor
+from .v1_readiness import stable_airborne_ready
 from .v1_contract import (
     WINDOW_VALID_FOR_MS,
     clamp_velocity,
@@ -78,8 +79,7 @@ class V1DroneBridge(Node):
         self._agent = V1AgentState()
         self._sequence = 0
         self._last_hello_at = 0.0
-        self._takeoff_target_m: float | None = None
-        self._target_reached_since: float | None = None
+        self._airborne_stable_since: float | None = None
         self._immediate_results: OrderedDict[str, tuple[str, Result, float, str | None]] = OrderedDict()
 
         self._telemetry = TelemetryReporter(self)
@@ -289,11 +289,9 @@ class V1DroneBridge(Node):
 
     def _finish_action(self, message: dict[str, Any], action: str, result: Result) -> None:
         if action == "takeoff" and result[0] == "accepted":
-            self._takeoff_target_m = float(message["data"]["relative_altitude_m"])
-            self._target_reached_since = None
+            self._airborne_stable_since = None
         if action == "land" and result[0] in {"accepted", "already_satisfied"}:
-            self._takeoff_target_m = None
-            self._target_reached_since = None
+            self._airborne_stable_since = None
         self._send_result(message, result)
 
     def _handle_velocity(self, message: dict[str, Any]) -> None:
@@ -322,19 +320,23 @@ class V1DroneBridge(Node):
             self._publish_zero_velocity()
 
     def _velocity_ready(self) -> bool:
-        target = self._takeoff_target_m
-        altitude = self._telemetry.relative_altitude_m
-        if target is None or altitude is None or not self._telemetry.state_is_fresh or not self._telemetry.in_air:
-            self._target_reached_since = None
-            return False
-        tolerance = max(0.2, target * 0.1)
-        if altitude < target - tolerance:
-            self._target_reached_since = None
-            return False
-        now = time.monotonic()
-        if self._target_reached_since is None:
-            self._target_reached_since = now
-        return now - self._target_reached_since >= 0.5
+        """Require a fresh, stable airborne state before manual velocity control.
+
+        Requested takeoff altitude remains a trajectory goal and acceptance
+        criterion.  It is deliberately not a control authorization boundary:
+        real vehicles can settle a little above or below it because of sensor
+        and controller tolerances.
+        """
+        ready, self._airborne_stable_since = stable_airborne_ready(
+            state_is_fresh=self._telemetry.state_is_fresh,
+            armed=self._telemetry.armed,
+            in_air=self._telemetry.in_air,
+            failsafe=self._telemetry.failsafe,
+            vertical_speed_enu_m_s=self._telemetry.vertical_speed_enu_m_s,
+            stable_since=self._airborne_stable_since,
+            now=time.monotonic(),
+        )
+        return ready
 
     def _send_ack(self, request: dict[str, Any]) -> None:
         self._send(encode_command_ack(
