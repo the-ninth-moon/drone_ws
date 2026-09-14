@@ -66,8 +66,8 @@ tools/
 ├── drone_control.py     # 终端 WASD 飞控
 ├── sitl_flow_test.py    # 自动化回归测试
 └── drone_web/           # Web 控制面板 (Flask + SSE)
-docs/                    # 开发指南、使用说明、开发日志、架构/运行时/SITL 文档
+docs/                    # 使用说明、架构、运行时、SITL 与 PX4 文档
 ```
 
-详细文档见 [docs/开发指南.md](docs/开发指南.md) 和 [docs/使用说明.md](docs/使用说明.md)。
+详细文档见 [docs/使用说明.md](docs/使用说明.md)、[docs/architecture.md](docs/architecture.md)、[docs/runtime.md](docs/runtime.md) 和 [docs/sitl.md](docs/sitl.md)。
 新的 V1 网页入口位于 `drone_server`，不要用旧 `drone_web.sh` 进行 V1 联调。

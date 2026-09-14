@@ -1,8 +1,8 @@
-# UDP Control Protocol V1 机载 Agent（P1）
+# UDP Control Protocol V1 机载 Agent
 
-权威协议在 drone_server 的 `docs/UDP Control Protocol v1.0.md`。本目录的实现严格使用其中的线上 `version: 1`，不兼容旧手机报文；旧 `altitude_m`、`offboard_start`、摇杆轴字段和旧 `success` 结果字段都会被拒绝。
+权威协议与具体 JSON 命令格式位于 `~/drone_server/docs/` 的 [V1 文档索引](../../../drone_server/docs/README.md)。本目录的实现严格使用其中的线上 `version: 1`，不兼容旧手机报文；旧 `altitude_m`、`offboard_start`、摇杆轴字段和旧 `success` 结果字段都会被拒绝。
 
-## P1 构成
+## 实现组成
 
 - `v1_contract.py`：1200 B 上限、UTF-8、重复键、深度、信封及 14 类消息的严格校验和编码。
 - `v1_agent_state.py`：agent 签发 300 ms `control_window`、3 s lease 心跳、lease 代次和速度截止时间。
@@ -21,18 +21,9 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="tools:${PYTHONPATH}" python3 -m unittest d
 
 测试包含协议样例、假时钟的窗口/lease/速度超时，以及假 ROS 服务的动作前置条件和起飞高度映射。它们不启动飞控。
 
-## 启用前条件
+## 使用与安全边界
 
-默认 `drone_client.sh` 仍启动旧桥接；这是刻意的安全保留。启用 V1 前必须完成：
-
-1. 审查并应用 `config.v1.example.yaml` 的 Hub 地址、限值与能力；不要在源文件里硬编码地址。
-2. 重新构建 `drone_interfaces`，因为 `VehicleState` 增加了 `health_known` 与 `failsafe_known` 有效性标志。
-3. 通过专用启动入口运行候选 agent，并在 SITL 使用 `v1_test_controller.py` 完成完整闭环：
-
-   ```bash
-   PYTHONPATH=tools python3 -m drone_client --config tools/drone_client/config.v1.sitl.yaml
-   ```
-4. 仅在 P2 SITL、故障注入和台架验收记录通过后，才替换默认入口或接入真机。
+使用前审查 `config.v1.example.yaml` 中的 Hub 地址、限值与能力；不要在源码中硬编码地址。`VehicleState` 的 `health_known` 与 `failsafe_known` 用于明确状态是否可信。
 
 候选测试 Hub 示例（仅在已受控的 SITL 环境）：
 
@@ -40,7 +31,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="tools:${PYTHONPATH}" python3 -m unittest d
 PYTHONPATH=tools python3 -m drone_client.v1_test_controller --port 8081 --drone-id px4-drone-01
 ```
 
-控制顺序为：`acquire` → `arm` → `takeoff 2` → 确认状态达到目标高度 → `velocity_control_start` → `velocity ...` → `land` → `disarm` → `release`。`takeoff` 绝不会隐式 arm。
+控制顺序为：`acquire` → `arm` → `takeoff 2` → 确认已离地且飞行稳定 → `velocity_control_start` → `velocity ...` → `land` → `disarm` → `release`。`takeoff` 绝不会隐式 arm。
 
 ## 统一启动入口
 
