@@ -1,8 +1,4 @@
-"""Thin non-blocking UDP socket wrapper.
-
-Binds a local port, sends datagrams to the configured phone address, and
-provides a non-blocking ``recv()`` for use from a polling timer or thread.
-"""
+"""Thin non-blocking UDP socket wrapper for the configured Control Hub."""
 
 from __future__ import annotations
 
@@ -16,12 +12,12 @@ _logger = logging.getLogger("drone_client.udp")
 class UdpTransport:
     def __init__(
         self,
-        phone_host: str,
-        phone_port: int,
+        hub_host: str,
+        hub_port: int,
         local_port: int = 0,
     ) -> None:
-        self._phone_host = phone_host
-        self._phone_port = phone_port
+        self._hub_host = hub_host
+        self._hub_port = hub_port
         self._local_port = local_port
         self._sock: socket.socket | None = None
 
@@ -37,10 +33,10 @@ class UdpTransport:
         self._sock.setblocking(False)
         actual_port = self._sock.getsockname()[1]
         _logger.info(
-            "UDP transport listening on 0.0.0.0:%d → phone %s:%d",
+            "UDP transport listening on 0.0.0.0:%d → Hub %s:%d",
             actual_port,
-            self._phone_host,
-            self._phone_port,
+            self._hub_host,
+            self._hub_port,
         )
 
     def close(self) -> None:
@@ -57,15 +53,15 @@ class UdpTransport:
     # ------------------------------------------------------------------
 
     def send(self, data: bytes) -> None:
-        """Send *data* to the configured phone address."""
+        """Send *data* to the configured Hub address."""
         if self._sock is None:
             return
         try:
-            self._sock.sendto(data, (self._phone_host, self._phone_port))
+            self._sock.sendto(data, (self._hub_host, self._hub_port))
         except OSError as exc:
             _logger.warning("UDP send failed: %s", exc)
 
-    def recv(self, timeout: float = 0.0) -> bytes | None:
+    def recv_with_addr(self, timeout: float = 0.0) -> tuple[bytes, tuple[str, int]] | None:
         """Non-blocking receive.
 
         Returns the raw payload bytes or ``None`` if nothing is available.
@@ -76,11 +72,16 @@ class UdpTransport:
             ready, _, _ = select.select([self._sock], [], [], max(timeout, 0.0))
             if not ready:
                 return None
-            data, _addr = self._sock.recvfrom(65535)
-            return data
+            data, addr = self._sock.recvfrom(65535)
+            return data, addr
         except OSError as exc:
             _logger.debug("UDP recv error: %s", exc)
             return None
+
+    def recv(self, timeout: float = 0.0) -> bytes | None:
+        """Compatibility wrapper for callers that do not need peer identity."""
+        received = self.recv_with_addr(timeout)
+        return None if received is None else received[0]
 
     @property
     def sock(self) -> socket.socket | None:

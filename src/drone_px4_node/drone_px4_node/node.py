@@ -197,11 +197,10 @@ class DronePx4Node(Node):
         return response
 
     async def _takeoff_async(self, altitude: float):
-        # PX4 may deny the takeoff if the vehicle is not already armed.
-        # MAVSDKʼs action.takeoff() tries to arm internally, but the
-        # implicit arm often fails silently.  Explicitly arm first so that
-        # the operator does not need to call /drone/control/arm separately.
-        await self._connection.system.action.arm()
+        # Arming is a separate, explicit operator action.  In particular,
+        # never hide an arm attempt inside takeoff: the UDP V1 controller
+        # must be able to distinguish an accepted arm from a rejected takeoff.
+        # PX4/MAVSDK may reject this request when the vehicle is still locked.
         await self._connection.system.action.set_takeoff_altitude(altitude)
         await self._connection.system.action.takeoff()
 
@@ -256,8 +255,13 @@ class DronePx4Node(Node):
         message.in_air = snapshot.in_air
         message.landed = snapshot.landed
         message.offboard = snapshot.offboard
+        # MAVSDK does not currently provide a failsafe stream in this node.
+        # Keep the legacy bool for ROS compatibility, but make its validity
+        # explicit so the V1 UDP adapter emits null rather than a fake false.
         message.failsafe = False
+        message.failsafe_known = False
         health = snapshot.health
+        message.health_known = health is not None
         message.armable = bool(health.is_armable) if health else False
         message.local_position_ok = bool(health.is_local_position_ok) if health else False
         message.global_position_ok = bool(health.is_global_position_ok) if health else False

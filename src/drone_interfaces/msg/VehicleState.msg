@@ -4,7 +4,9 @@ bool in_air
 bool landed
 bool offboard
 bool failsafe
+bool failsafe_known
 bool armable
+bool health_known
 bool local_position_ok
 bool global_position_ok
 bool home_position_ok

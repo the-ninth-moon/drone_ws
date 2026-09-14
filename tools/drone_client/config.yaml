@@ -1,11 +1,11 @@
 drone_client:
   drone_id: "px4-drone-01"
-  phone_host: "192.168.1.109"
-  phone_port: 8081
+  # The configured Hub is the only accepted UDP control source. A phone app
+  # may host it, but the protocol does not assign the phone a special role.
+  hub_host: "192.168.1.109"
+  hub_port: 8081
   local_port: 0
   hello_interval_s: 1.0
-  phone_heartbeat_timeout_s: 3.0
-  velocity_timeout_s: 0.3
   telemetry_rate_hz: 10.0
   state_rate_hz: 5.0
   battery_rate_hz: 1.0
@@ -13,11 +13,14 @@ drone_client:
   max_right_m_s: 3.0
   max_up_m_s: 1.0
   max_yaw_rate_rad_s: 1.5
+  takeoff_min_relative_altitude_m: 0.5
+  takeoff_max_relative_altitude_m: 20.0
   ssh_port: 22
   capabilities:
     - arm
     - disarm
     - takeoff
     - land
-    - offboard
+    - velocity_control_start
+    - velocity_control_stop
     - velocity_body

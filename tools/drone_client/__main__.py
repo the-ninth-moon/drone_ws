@@ -30,7 +30,7 @@ def _load_config(path: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="PX4 onboard phone bridge (UDP ↔ ROS 2 /drone/*)"
+        description="PX4 onboard UDP Control Protocol V1 agent (UDP ↔ ROS 2 /drone/*)"
     )
     parser.add_argument(
         "--config",
@@ -52,10 +52,10 @@ def main() -> int:
     if _tools not in sys.path:
         sys.path.insert(0, _tools)
 
-    from drone_client.drone_bridge import DroneBridge  # noqa: E402
+    from drone_client.v1_drone_bridge import V1DroneBridge  # noqa: E402
 
     rclpy.init()
-    node = DroneBridge(config)
+    node = V1DroneBridge(config)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
