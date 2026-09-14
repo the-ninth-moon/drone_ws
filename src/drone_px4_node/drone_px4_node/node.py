@@ -53,11 +53,17 @@ class DronePx4Node(Node):
         self.declare_parameter("max_speed_m_s", 3.0)
         self.declare_parameter("max_yaw_rate_rad_s", 1.5)
         self.declare_parameter("simulation", False)
+        self.declare_parameter("sitl_takeoff_altitude_acceptance_m", 0.0)
         uri = self.get_parameter("connection_uri").get_parameter_value().string_value
         timeout = self.get_parameter("command_timeout_s").value
         max_speed = self.get_parameter("max_speed_m_s").value
         max_yaw = self.get_parameter("max_yaw_rate_rad_s").value
         self._simulation = self.get_parameter("simulation").get_parameter_value().bool_value
+        self._sitl_takeoff_altitude_acceptance_m = float(
+            self.get_parameter("sitl_takeoff_altitude_acceptance_m").value
+        )
+        if not 0.0 <= self._sitl_takeoff_altitude_acceptance_m <= 1.0:
+            raise ValueError("sitl_takeoff_altitude_acceptance_m must be within [0, 1]")
 
         self._lock = threading.Lock()
         self._snapshot = Snapshot()
@@ -201,6 +207,17 @@ class DronePx4Node(Node):
         # never hide an arm attempt inside takeoff: the UDP V1 controller
         # must be able to distinguish an accepted arm from a rejected takeoff.
         # PX4/MAVSDK may reject this request when the vehicle is still locked.
+        # PX4's NAV_MC_ALT_RAD default is 0.8 m.  With that value an Auto
+        # Takeoff request for 2 m can legitimately complete around 1.2 m,
+        # which is incompatible with the V1 readiness contract (the target
+        # must actually be reached before velocity control is enabled).
+        # This is deliberately a SITL-only commissioning setting: real
+        # aircraft retain their flight-controller parameters and must be
+        # verified during hardware acceptance instead.
+        if self._simulation and self._sitl_takeoff_altitude_acceptance_m > 0.0:
+            await self._connection.system.param.set_param_float(
+                "NAV_MC_ALT_RAD", self._sitl_takeoff_altitude_acceptance_m
+            )
         await self._connection.system.action.set_takeoff_altitude(altitude)
         await self._connection.system.action.takeoff()
 

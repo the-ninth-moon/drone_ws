@@ -395,7 +395,11 @@ class V1DroneBridge(Node):
         self._cmd_pub.publish(command)
 
     def destroy_node(self) -> bool:
-        self._publish_zero_velocity()
+        # Ctrl-C can make the ROS context invalid before ``rclpy.spin``
+        # returns.  Closing the UDP transport must still be clean in that
+        # case; publishing to an invalid context only masks the shutdown.
+        if rclpy.ok():
+            self._publish_zero_velocity()
         self._agent.set_velocity_control_active(False)
         self._transport.close()
         return super().destroy_node()
