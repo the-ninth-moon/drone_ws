@@ -28,19 +28,25 @@ set -u
 
 cleanup() {
   set +e
+  trap - EXIT INT TERM
   [[ -n "${WEB_PID:-}" ]] && kill -INT "${WEB_PID}" 2>/dev/null
   [[ -n "${NODE_PID:-}" ]] && kill -INT "${NODE_PID}" 2>/dev/null
-  for _ in $(seq 1 10); do
-    { [[ -z "${WEB_PID:-}" ]] || ! kill -0 "${WEB_PID}" 2>/dev/null; } \
-      && { [[ -z "${NODE_PID:-}" ]] || ! kill -0 "${NODE_PID}" 2>/dev/null; } && break
-    sleep 1
-  done
-  [[ -n "${WEB_PID:-}" ]] && kill "${WEB_PID}" 2>/dev/null
-  [[ -n "${NODE_PID:-}" ]] && kill "${NODE_PID}" 2>/dev/null
+  # The ROS node is a child of ``ros2 run`` and the MAVSDK backend is its
+  # grandchild, and the Flask dev server does not always exit on SIGINT, so
+  # terminate the whole stack by command line.  Otherwise systemd waits for
+  # its stop timeout and finally SIGKILLs the service.
+  pkill -TERM -f "tools/drone_web/app.py" 2>/dev/null
+  pkill -TERM -f "${CONNECTION_URI}" 2>/dev/null
+  pkill -TERM -f "hardware.yaml" 2>/dev/null
+  sleep 2
+  pkill -KILL -f "tools/drone_web/app.py" 2>/dev/null
+  pkill -KILL -f "${CONNECTION_URI}" 2>/dev/null
+  pkill -KILL -f "hardware.yaml" 2>/dev/null
   wait "${WEB_PID:-}" 2>/dev/null
   wait "${NODE_PID:-}" 2>/dev/null
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 0' INT TERM
 
 echo "Starting drone_px4_node (${CONNECTION_URI})"
 "${ROOT_DIR}/run_hardware.sh" \
