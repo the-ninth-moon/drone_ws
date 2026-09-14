@@ -165,7 +165,12 @@ class V1DroneBridge(Node):
     def _send_battery(self) -> None:
         data = self._telemetry.get_v1_battery()
         if data is not None:
-            self._send(encode_battery(self._drone_id, self._agent.session_id, self._next_sequence(), data))
+            try:
+                self._send(encode_battery(self._drone_id, self._agent.session_id, self._next_sequence(), data))
+            except ValueError as exc:
+                # Telemetry is observational.  A bad driver sample must not
+                # terminate the V1 control/lease/watchdog node.
+                _LOG.warning("dropped invalid battery telemetry: %s", exc)
 
     def _receive_loop(self) -> None:
         while rclpy.ok():
@@ -399,7 +404,10 @@ class V1DroneBridge(Node):
         # returns.  Closing the UDP transport must still be clean in that
         # case; publishing to an invalid context only masks the shutdown.
         if rclpy.ok():
-            self._publish_zero_velocity()
+            try:
+                self._publish_zero_velocity()
+            except Exception as exc:  # ROS may invalidate this publisher during SIGINT.
+                _LOG.debug("unable to publish final zero velocity during shutdown: %s", exc)
         self._agent.set_velocity_control_active(False)
         self._transport.close()
         return super().destroy_node()

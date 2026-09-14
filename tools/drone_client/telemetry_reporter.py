@@ -227,9 +227,13 @@ class TelemetryReporter:
             if age_ms is None or age_ms > 5000:
                 return None
             values = {
-                "voltage_v": self._finite_or_none(self._voltage_v),
+                "voltage_v": self._nonnegative_or_none(self._voltage_v),
                 "current_a": self._finite_or_none(self._current_a),
-                "remaining_percent": self._finite_or_none(self._remaining_percent),
+                # PX4 may publish an initialization sentinel (for example
+                # -1) before a battery estimate is available.  V1 treats an
+                # unknown value as null; never clamp it and falsely report a
+                # valid charge level.
+                "remaining_percent": self._bounded_or_none(self._remaining_percent, 0.0, 100.0),
             }
             if all(value is None for value in values.values()):
                 return None
@@ -238,6 +242,16 @@ class TelemetryReporter:
     @staticmethod
     def _finite_or_none(value: float | None) -> float | None:
         return value if value is not None and math.isfinite(value) else None
+
+    @classmethod
+    def _nonnegative_or_none(cls, value: float | None) -> float | None:
+        value = cls._finite_or_none(value)
+        return value if value is not None and value >= 0.0 else None
+
+    @classmethod
+    def _bounded_or_none(cls, value: float | None, lower: float, upper: float) -> float | None:
+        value = cls._finite_or_none(value)
+        return value if value is not None and lower <= value <= upper else None
 
     @staticmethod
     def _age_ms(received_at: float | None) -> int | None:

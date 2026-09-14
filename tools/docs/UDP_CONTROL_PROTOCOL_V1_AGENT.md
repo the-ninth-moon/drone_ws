@@ -16,7 +16,7 @@
 在工作区根目录执行：
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tools python3 -m unittest discover -s tools/drone_client/tests -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="tools:${PYTHONPATH}" python3 -m unittest discover -s tools/drone_client/tests -v
 ```
 
 测试包含协议样例、假时钟的窗口/lease/速度超时，以及假 ROS 服务的动作前置条件和起飞高度映射。它们不启动飞控。

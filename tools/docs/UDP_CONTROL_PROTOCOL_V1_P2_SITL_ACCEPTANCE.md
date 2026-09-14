@@ -60,3 +60,13 @@ PYTHONPATH="$PWD/tools:${PYTHONPATH}" python3 -m drone_client.v1_sitl_flow --alt
 ```
 
 真机验收、P3 Hub 及公网链路不在本阶段范围内。
+
+## 冻结后运行时修复（2026-09-14）
+
+- PX4 在电池估算尚未初始化时可能发布负数、超过 100% 或非有限的 `BatteryState` 值。
+  V1 agent 现将其报告为 `null`（未知）或跳过整帧，而不是让遥测编码异常终止控制、
+  心跳和速度 watchdog。
+- UDP 接收线程在 shutdown 与 socket close 并发时安全退出；ROS 已失效时不再因最终
+  零速度发布打印 traceback。
+- 新增两项电池遥测回归；完整 V1 测试现为 25 项，另通过四秒 agent 启动/SIGINT
+  退出检查。该修复不改变 V1 wire 合同或飞行动作语义。
