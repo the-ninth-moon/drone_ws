@@ -70,3 +70,11 @@ PYTHONPATH="$PWD/tools:${PYTHONPATH}" python3 -m drone_client.v1_sitl_flow --alt
   零速度发布打印 traceback。
 - 新增两项电池遥测回归；完整 V1 测试现为 25 项，另通过四秒 agent 启动/SIGINT
   退出检查。该修复不改变 V1 wire 合同或飞行动作语义。
+
+## SITL 与真机 ROS 隔离（2026-09-14）
+
+- 本机同时存在串口真机 `drone_px4_node` 与 SITL 时，二者不能共享默认 ROS Domain，
+  否则 `/drone/*` 的遥测和服务可能混线。
+- `run_sim.sh` 和 `start_connect_server` 现默认使用 ROS Domain `42`；真机 agent 必须
+  显式设置为其真实飞控栈的 domain（例如 `V1_ROS_DOMAIN_ID=0`）。在隔离实例启动前，
+  禁止从网页发送控制动作。

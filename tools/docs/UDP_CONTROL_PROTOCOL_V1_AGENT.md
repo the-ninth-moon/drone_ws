@@ -60,3 +60,10 @@ SITL 为 `127.0.0.1:8081`，实机或另一台局域网 Hub 则填 Hub 的 LAN I
 ```bash
 V1_HUB_HOST=192.168.1.10 V1_HUB_PORT=8081 ./start_connect_server
 ```
+
+SITL 的 `run_sim.sh` 与此脚本默认使用 ROS Domain `42`，可与本机真实飞控图安全
+并存。硬件连接必须显式使用其 PX4/ROS 栈所在的 domain，例如默认 domain 0：
+
+```bash
+V1_ROS_DOMAIN_ID=0 V1_HUB_HOST=192.168.1.10 ./start_connect_server
+```

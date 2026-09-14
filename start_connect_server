@@ -13,11 +13,16 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 V1_HUB_HOST="${V1_HUB_HOST:-127.0.0.1}"
 V1_HUB_PORT="${V1_HUB_PORT:-8081}"
 
+# ROS domain 42 is reserved by default for local SITL.  For hardware, set
+# this to the domain used by its already-running PX4/ROS stack (often 0).
+V1_ROS_DOMAIN_ID="${V1_ROS_DOMAIN_ID:-42}"
+
 # This config contains vehicle limits and capabilities, not the active Hub
 # address: --hub-host/--hub-port above always take precedence.
 V1_AGENT_CONFIG="${V1_AGENT_CONFIG:-${ROOT_DIR}/tools/drone_client/config.v1.sitl.yaml}"
 
 export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
+export ROS_DOMAIN_ID="${V1_ROS_DOMAIN_ID}"
 source /opt/ros/humble/setup.bash
 source "${ROOT_DIR}/install/setup.bash"
 set -u

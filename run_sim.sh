@@ -9,6 +9,9 @@ CONNECTION_URI="${CONNECTION_URI:-udpin://0.0.0.0:14540}"
 LOG_DIR="${LOG_DIR:-/tmp/drone_px4}"
 PX4_MODEL_PATH="${PX4_MODEL_PATH:-}"
 PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500}"
+# Keep local SITL separate from a real vehicle's ROS graph on this computer.
+# The V1 agent launcher uses the same default.
+SITL_ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID:-42}"
 PX4_AUTOPILOT_DIR="${PX4_ROOT}/PX4-Autopilot"
 PX4_BUILD_DIR="${PX4_AUTOPILOT_DIR}/build/px4_sitl_default"
 PX4_BIN="${PX4_BUILD_DIR}/bin/px4"
@@ -16,6 +19,7 @@ PX4_SOCKET="/tmp/px4-sock-${PX4_INSTANCE}"
 mkdir -p "${LOG_DIR}"
 export ROS_LOG_DIR="${ROS_LOG_DIR:-${LOG_DIR}/ros}"
 mkdir -p "${ROS_LOG_DIR}"
+export ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID}"
 export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
 
 source /opt/ros/humble/setup.bash
@@ -72,7 +76,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "Starting PX4 SITL (instance ${PX4_INSTANCE})"
+echo "Starting PX4 SITL (instance ${PX4_INSTANCE}, ROS domain ${ROS_DOMAIN_ID})"
 (
   export GZ_SIM_RESOURCE_PATH="${GZ_SIM_RESOURCE_PATH:-}"
   source "${PX4_BUILD_DIR}/rootfs/gz_env.sh"
