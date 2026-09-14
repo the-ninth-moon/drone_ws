@@ -52,6 +52,36 @@ class V1AgentStateTests(unittest.TestCase):
         self.assertEqual(self.agent.authorize_lease("hub", "agent", new_window, old_lease or ""), "LEASE_INVALID")
         self.assertIsNotNone(new_lease)
 
+    def test_reordered_heartbeat_cannot_extend_a_lease(self) -> None:
+        _, _, lease_id = self.agent.acquire("hub", "agent", self.window)
+        self.clock.value = 0.1
+        window = self.agent.issue_window()
+        self.assertTrue(self.agent.heartbeat("hub", 10, "agent", window, lease_id))
+        self.clock.value = 2.9
+        window = self.agent.issue_window()
+        self.assertFalse(self.agent.heartbeat("hub", 9, "agent", window, lease_id))
+        self.clock.value = 3.101
+        self.assertTrue(self.agent.watchdog_expired()[0])
+
+    def test_lease_timeout_allows_controller_switch_and_invalidates_old_packets(self) -> None:
+        _, _, old_lease = self.agent.acquire("hub-a", "agent", self.window)
+        self.agent.set_velocity_control_active(True)
+        self.assertIsNone(self.agent.accept_velocity("hub-a", 1, "agent", self.window, old_lease or ""))
+        self.clock.value = 3.001
+        lease_expired, velocity_expired = self.agent.watchdog_expired()
+        self.assertTrue(lease_expired)
+        self.assertTrue(velocity_expired)
+        # Lease loss clears the velocity command, but intentionally does not
+        # exit PX4 Offboard: the vehicle remains in its zero-velocity hold
+        # until the new controller explicitly stops or resumes it.
+        self.assertTrue(self.agent.velocity_control_active)
+
+        window = self.agent.issue_window()
+        status, code, new_lease = self.agent.acquire("hub-b", "agent", window)
+        self.assertEqual((status, code), ("accepted", "ACCEPTED"))
+        self.assertEqual(self.agent.authorize_lease("hub-a", "agent", window, old_lease or ""), "LEASE_INVALID")
+        self.assertIsNotNone(new_lease)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,6 +57,26 @@ class Future:
         return self.response
 
 
+class DeferredFuture:
+    def __init__(self) -> None:
+        self.response = None
+        self.error = None
+        self.callbacks = []
+
+    def add_done_callback(self, callback):
+        self.callbacks.append(callback)
+
+    def result(self):
+        if self.error is not None:
+            raise self.error
+        return self.response
+
+    def finish(self, response=None, error=None) -> None:
+        self.response, self.error = response, error
+        for callback in self.callbacks:
+            callback(self)
+
+
 class Response:
     success = True
     message = "accepted"
@@ -65,12 +85,16 @@ class Response:
 class Client:
     def __init__(self) -> None:
         self.requests = []
+        self.next_future = None
 
     def service_is_ready(self) -> bool:
         return True
 
     def call_async(self, request):
         self.requests.append(request)
+        if self.next_future is not None:
+            future, self.next_future = self.next_future, None
+            return future
         return Future(Response())
 
 
@@ -98,8 +122,9 @@ class V1CommandExecutorTests(unittest.TestCase):
         self.telemetry = Telemetry()
         self.active = False
         self.zero_count = 0
+        self.node = Node()
         self.executor = V1CommandExecutor(
-            Node(), self.telemetry, velocity_ready=lambda: True,
+            self.node, self.telemetry, velocity_ready=lambda: True,
             velocity_active=lambda: self.active, set_velocity_active=self._set_active,
             publish_zero_velocity=self._zero,
         )
@@ -131,6 +156,43 @@ class V1CommandExecutorTests(unittest.TestCase):
         )
         self.assertTrue(ack)
         self.assertEqual(result[:2], ("rejected", "NOT_AIRBORNE"))
+
+    def test_duplicate_pending_action_is_not_sent_to_ros_twice(self) -> None:
+        takeoff_client = next(client for (_kind, name), client in self.executor._clients.items() if name == "/drone/control/takeoff")
+        future = DeferredFuture()
+        takeoff_client.next_future = future
+        results = []
+        payload = {"action": "takeoff", "relative_altitude_m": 2.0}
+        self.assertEqual(self.executor.execute_async("hub", 10, payload, results.append), (True, None))
+        self.assertEqual(self.executor.execute_async("hub", 10, payload, results.append), (True, None))
+        self.assertEqual(len(takeoff_client.requests), 1)
+        future.finish(Response())
+        self.assertEqual(results[0][:2], ("accepted", "ACCEPTED"))
+
+    def test_stop_supersedes_late_action_result(self) -> None:
+        self.telemetry.landed, self.telemetry.in_air = False, True
+        offboard_client = next(client for (_kind, name), client in self.executor._clients.items() if name == "/drone/control/offboard")
+        start_future = DeferredFuture()
+        offboard_client.next_future = start_future
+        action_results = []
+        self.assertEqual(
+            self.executor.execute_async("hub", 11, {"action": "velocity_control_start"}, action_results.append),
+            (True, None),
+        )
+        stop_results = []
+        self.assertEqual(self.executor.execute_async("hub", 12, {"action": "land"}, stop_results.append)[0], True)
+        self.assertEqual(self.zero_count, 1)
+        start_future.finish(Response())
+        self.assertEqual(action_results[0][:2], ("unknown", "RESULT_UNKNOWN"))
+
+    def test_ros_failure_is_reported_as_execution_failed(self) -> None:
+        takeoff_client = next(client for (_kind, name), client in self.executor._clients.items() if name == "/drone/control/takeoff")
+        future = DeferredFuture()
+        takeoff_client.next_future = future
+        results = []
+        self.executor.execute_async("hub", 13, {"action": "takeoff", "relative_altitude_m": 2.0}, results.append)
+        future.finish(error=RuntimeError("service timeout"))
+        self.assertEqual(results[0][:2], ("failed", "EXECUTION_FAILED"))
 
 
 if __name__ == "__main__":
