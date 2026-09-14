@@ -30,6 +30,9 @@ HEADLESS=1 ./run_sim.sh  # 无头模式
 | `./drone_control.sh` | 终端键盘控制，按 T 自动起飞，WASD 飞行，L 降落 |
 | `./drone_web.sh` | Flask Web 面板，8 方向按钮（按下持续/松开停止），一键起飞/降落 |
 | `./start_fly_hardware_with_web.sh` | 实机：一条命令同时启动飞控连接和 Web 面板 |
+| `./stop_fly_hardware_with_web.sh` | 只停止当前实机连接和 Web 面板（保留开机自启） |
+| `./disable_fly_hardware_autostart.sh` | 取消开机自启（停止服务并禁用自启） |
+| `sudo ./install_autostart.sh` | 安装开机自启服务，联网后自动启动实机连接和 Web 面板 |
 | `tools/sitl_flow_test.py` | SITL 自动化回归测试 |
 
 ## 架构
@@ -59,7 +62,7 @@ tools/
 ├── drone_control.py     # 终端 WASD 飞控
 ├── sitl_flow_test.py    # 自动化回归测试
 └── drone_web/           # Web 控制面板 (Flask + SSE)
-docs/                    # 架构文档、运行时模型、SITL 说明
+docs/                    # 开发指南、使用说明、开发日志、架构/运行时/SITL 文档
 ```
 
-详细文档见 [开发指南.md](开发指南.md) 和 [使用说明.md](使用说明.md)。
+详细文档见 [docs/开发指南.md](docs/开发指南.md) 和 [docs/使用说明.md](docs/使用说明.md)。
