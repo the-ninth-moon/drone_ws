@@ -112,6 +112,17 @@ class FlightCommands:
             return False, "PX4 is not connected"
 
         if not state.armed:
+            # PX4 refuses to arm until preflight checks pass (EKF, GPS, home
+            # position).  Wait for the vehicle to report armable instead of
+            # firing arm() immediately and getting COMMAND_DENIED.
+            if not self._bridge.wait_state(
+                lambda s: s.armable, "armable", timeout=30.0
+            ):
+                return False, (
+                    "PX4 not ready to arm ("
+                    + self._readiness_blockers(self._bridge.get_state())
+                    + "); wait for GPS/EKF/home lock"
+                )
             ok, msg = self.arm(True)
             if not ok:
                 return False, f"arm failed: {msg}"
@@ -142,6 +153,18 @@ class FlightCommands:
 
         _logger.info("start_flight complete – altitude %.1f m", altitude_m)
         return True, f"flying at {altitude_m:.1f} m"
+
+    @staticmethod
+    def _readiness_blockers(state) -> str:
+        """Human-readable list of the PX4 preflight checks still failing."""
+        checks = []
+        if not state.local_position_ok:
+            checks.append("local position")
+        if not state.global_position_ok:
+            checks.append("global position")
+        if not state.home_position_ok:
+            checks.append("home position")
+        return ", ".join(checks) if checks else "preflight checks"
 
     def shutdown_sequence(self) -> tuple[bool, str]:
         """Land (if airborne) and disarm after flight.

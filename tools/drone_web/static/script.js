@@ -30,6 +30,8 @@ document.addEventListener("DOMContentLoaded", () => {
     modeText:   document.getElementById("mode-text"),
     altText:    document.getElementById("alt-text"),
     armText:    document.getElementById("arm-text"),
+    readyText:  document.getElementById("ready-text"),
+    battText:   document.getElementById("batt-text"),
     posX:       document.getElementById("pos-x"),
     posY:       document.getElementById("pos-y"),
     posZ:       document.getElementById("pos-z"),
@@ -79,10 +81,32 @@ function updateStatusBar(s) {
   els.posX.textContent = (s.position_x || 0).toFixed(2);
   els.posY.textContent = (s.position_y || 0).toFixed(2);
   els.posZ.textContent = (s.position_z || 0).toFixed(2);
+  els.battText.textContent = (s.battery_voltage_v || 0).toFixed(1) + " V";
+  els.battText.style.color =
+    (s.battery_remaining_percent || 0) < 25 ? "#e77a7a" : "";
+  updateReadiness(s);
+}
+
+function updateReadiness(s) {
+  if (s.armable) {
+    els.readyText.textContent = "READY";
+    els.readyText.className = "ready yes";
+    els.readyText.title = "PX4 preflight checks passed";
+    return;
+  }
+  const blockers = [];
+  if (!s.local_position_ok) blockers.push("local position");
+  if (!s.global_position_ok) blockers.push("global position");
+  if (!s.home_position_ok) blockers.push("home position");
+  els.readyText.textContent = "NOT READY";
+  els.readyText.className = "ready no";
+  els.readyText.title = blockers.length
+    ? "Waiting for: " + blockers.join(", ")
+    : "PX4 preflight checks not passed";
 }
 
 function updateButtonStates(s) {
-  els.btnTakeoff.disabled = !s.connected || s.in_air;
+  els.btnTakeoff.disabled = !s.connected || s.in_air || !s.armable;
   els.btnLand.disabled = !s.connected || s.landed;
   els.btnReboot.disabled = !s.connected || s.in_air || s.armed;
 }

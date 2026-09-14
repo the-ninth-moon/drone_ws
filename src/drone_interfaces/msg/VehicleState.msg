@@ -4,6 +4,10 @@ bool in_air
 bool landed
 bool offboard
 bool failsafe
+bool armable
+bool local_position_ok
+bool global_position_ok
+bool home_position_ok
 string flight_mode
 string status
 float32 relative_altitude_m

@@ -48,6 +48,12 @@ class FlightSnapshot:
     position_x: float = 0.0
     position_y: float = 0.0
     position_z: float = 0.0
+    armable: bool = False
+    local_position_ok: bool = False
+    global_position_ok: bool = False
+    home_position_ok: bool = False
+    battery_voltage_v: float = 0.0
+    battery_remaining_percent: float = 0.0
 
 
 class RosBridge:

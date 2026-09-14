@@ -79,6 +79,8 @@ class MavsdkConnection:
                     asyncio.create_task(self._watch("in_air", self.system.telemetry.in_air)),
                     asyncio.create_task(self._watch("landed_state", self.system.telemetry.landed_state)),
                     asyncio.create_task(self._watch("flight_mode", self.system.telemetry.flight_mode)),
+                    asyncio.create_task(self._watch("health", self.system.telemetry.health)),
+                    asyncio.create_task(self._watch("status_text", self.system.telemetry.status_text)),
                     asyncio.create_task(self._telemetry_watchdog(telemetry_event)),
                 ]
                 # Any task ending (disconnect, stream failure, or telemetry

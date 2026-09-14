@@ -42,6 +42,7 @@ class Snapshot:
     imu: object | None = None
     battery: object | None = None
     gps_info: object | None = None
+    health: object | None = None
 
 
 class DronePx4Node(Node):
@@ -99,6 +100,9 @@ class DronePx4Node(Node):
             self.get_logger().warning(status)
 
     def _on_telemetry(self, name: str, value: object) -> None:
+        if name == "status_text":
+            self.get_logger().info(f"PX4: {value.text}")
+            return
         with self._lock:
             if name == "armed":
                 self._snapshot.armed = bool(value)
@@ -153,11 +157,33 @@ class DronePx4Node(Node):
             response.message = "PX4 is not connected"
             return response
         if request.data:
+            health = self._snapshot.health
+            if health is not None and not health.is_armable:
+                response.success = False
+                response.message = "PX4 not ready to arm: " + self._arm_blockers(health)
+                return response
             future = self._connection.submit(self._connection.system.action.arm())
         else:
             future = self._connection.submit(self._connection.system.action.disarm())
         response.success, response.message = self._result(future)
         return response
+
+    @staticmethod
+    def _arm_blockers(health) -> str:
+        checks = []
+        if not health.is_gyrometer_calibration_ok:
+            checks.append("gyro cal")
+        if not health.is_accelerometer_calibration_ok:
+            checks.append("accel cal")
+        if not health.is_magnetometer_calibration_ok:
+            checks.append("mag cal")
+        if not health.is_local_position_ok:
+            checks.append("local position")
+        if not health.is_global_position_ok:
+            checks.append("global position")
+        if not health.is_home_position_ok:
+            checks.append("home position")
+        return ", ".join(checks) if checks else "preflight checks failed (check RC/safety switch)"
 
     def _takeoff(self, request, response):
         if not self._snapshot.connected:
@@ -231,6 +257,11 @@ class DronePx4Node(Node):
         message.landed = snapshot.landed
         message.offboard = snapshot.offboard
         message.failsafe = False
+        health = snapshot.health
+        message.armable = bool(health.is_armable) if health else False
+        message.local_position_ok = bool(health.is_local_position_ok) if health else False
+        message.global_position_ok = bool(health.is_global_position_ok) if health else False
+        message.home_position_ok = bool(health.is_home_position_ok) if health else False
         message.flight_mode = snapshot.flight_mode
         message.status = snapshot.connection_status
         message.relative_altitude_m = float(snapshot.position.relative_altitude_m) if snapshot.position else 0.0

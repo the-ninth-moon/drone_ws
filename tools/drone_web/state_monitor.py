@@ -11,6 +11,7 @@ import logging
 from drone_interfaces.msg import VehicleState
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from sensor_msgs.msg import BatteryState
 
 from .ros_bridge import RosBridge
 
@@ -38,6 +39,9 @@ class StateMonitor:
         node.create_subscription(
             Odometry, "/drone/telemetry/odometry", self._on_odometry, 10
         )
+        node.create_subscription(
+            BatteryState, "/drone/telemetry/battery", self._on_battery, 10
+        )
         _logger.info("StateMonitor subscriptions active")
 
     # ------------------------------------------------------------------
@@ -55,6 +59,10 @@ class StateMonitor:
             flight_mode=msg.flight_mode,
             status=msg.status,
             relative_altitude_m=msg.relative_altitude_m,
+            armable=msg.armable,
+            local_position_ok=msg.local_position_ok,
+            global_position_ok=msg.global_position_ok,
+            home_position_ok=msg.home_position_ok,
         )
 
     def _on_odometry(self, msg: Odometry) -> None:
@@ -63,4 +71,11 @@ class StateMonitor:
             position_x=msg.pose.pose.position.x,
             position_y=msg.pose.pose.position.y,
             position_z=msg.pose.pose.position.z,
+        )
+
+    def _on_battery(self, msg: BatteryState) -> None:
+        """Capture battery voltage and remaining percentage."""
+        self._bridge.update_state(
+            battery_voltage_v=msg.voltage,
+            battery_remaining_percent=msg.percentage * 100.0,
         )
