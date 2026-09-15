@@ -30,7 +30,7 @@ MESSAGE_TYPES = frozenset({
     "battery", "error",
 })
 ACTIONS = frozenset({
-    "arm", "disarm", "takeoff", "land",
+    "arm", "disarm", "takeoff", "land", "reboot",
     "velocity_control_start", "velocity_control_stop",
 })
 CAPABILITIES = ACTIONS | {"velocity_body"}
@@ -132,7 +132,7 @@ def _validate_data(message_type: str, data: dict[str, Any]) -> str | None:
             return "data.role must be vehicle_agent"
         if not all(isinstance(data[key], str) and 1 <= len(data[key]) <= limit for key, limit in (("vehicle", 32), ("hostname", 64))):
             return "data.vehicle or data.hostname is invalid"
-        if not isinstance(data["capabilities"], list) or len(data["capabilities"]) > 7:
+        if not isinstance(data["capabilities"], list) or len(data["capabilities"]) > 8:
             return "data.capabilities is invalid"
         if len(set(data["capabilities"])) != len(data["capabilities"]) or not set(data["capabilities"]).issubset(CAPABILITIES):
             return "data.capabilities contains unsupported or duplicate values"

@@ -56,6 +56,13 @@ class V1ContractTests(unittest.TestCase):
         })
         self.assertFalse(validate_message(message)[0])
 
+    def test_reboot_is_a_parameterless_v1_action(self) -> None:
+        message = envelope("action", {
+            "target_session_id": AGENT, "window_id": WINDOW, "lease_id": LEASE,
+            "action": "reboot",
+        })
+        self.assertTrue(validate_message(message)[0])
+
     def test_duplicate_keys_are_rejected(self) -> None:
         raw = b'{"version":1,"version":1}'
         message, error = parse_message(raw)

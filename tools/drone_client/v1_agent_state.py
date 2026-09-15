@@ -115,6 +115,11 @@ class V1AgentState:
         if not active:
             self.clear_velocity()
 
+    def invalidate_control(self) -> None:
+        """Force a new lease after a maintenance action changes FC state."""
+        self.set_velocity_control_active(False)
+        self.lease.clear()
+
     def watchdog_expired(self) -> tuple[bool, bool]:
         """Return ``(lease_expired, velocity_expired)`` and clear as needed."""
         lease_expired = self.lease.expire_if_needed(3.0)

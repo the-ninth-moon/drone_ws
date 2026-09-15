@@ -157,6 +157,20 @@ class V1CommandExecutorTests(unittest.TestCase):
         self.assertTrue(ack)
         self.assertEqual(result[:2], ("rejected", "NOT_AIRBORNE"))
 
+    def test_reboot_requires_disarmed_landed_state_and_uses_existing_service(self) -> None:
+        self.telemetry.armed = True
+        ack, result = self.executor.execute_async("hub", 4, {"action": "reboot"}, lambda _result: None)
+        self.assertTrue(ack)
+        self.assertEqual(result[:2], ("rejected", "NOT_LANDED"))
+
+        self.telemetry.armed = False
+        results = []
+        self.assertEqual(self.executor.execute_async("hub", 5, {"action": "reboot"}, results.append), (True, None))
+        self.assertEqual(results[0][:2], ("accepted", "ACCEPTED"))
+        reboot_client = next(client for (_kind, name), client in self.executor._clients.items() if name == "/drone/control/reboot")
+        self.assertEqual(len(reboot_client.requests), 1)
+        self.assertEqual(self.zero_count, 1)
+
     def test_duplicate_pending_action_is_not_sent_to_ros_twice(self) -> None:
         takeoff_client = next(client for (_kind, name), client in self.executor._clients.items() if name == "/drone/control/takeoff")
         future = DeferredFuture()

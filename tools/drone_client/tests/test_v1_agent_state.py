@@ -25,6 +25,14 @@ class V1AgentStateTests(unittest.TestCase):
         self.clock.value = 0.300
         self.assertEqual(self.agent.validate_target_and_window("agent", self.window), "WINDOW_EXPIRED")
 
+    def test_reboot_invalidation_releases_lease_and_velocity(self) -> None:
+        _, _, lease_id = self.agent.acquire("hub", "agent", self.window)
+        self.agent.set_velocity_control_active(True)
+        self.assertIsNotNone(lease_id)
+        self.agent.invalidate_control()
+        self.assertFalse(self.agent.lease.active())
+        self.assertFalse(self.agent.velocity_control_active)
+
     def test_agent_restart_rejects_windows_addressed_to_old_session(self) -> None:
         restarted = V1AgentState("agent-after-restart", self.clock)
         fresh_window = restarted.issue_window()

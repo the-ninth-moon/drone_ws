@@ -127,7 +127,7 @@ class ManualHub:
             if target:
                 self.send("control_release", target)
             return
-        if name in {"arm", "disarm", "land", "velocity_control_start", "velocity_control_stop"}:
+        if name in {"arm", "disarm", "land", "reboot", "velocity_control_start", "velocity_control_stop"}:
             target = self._target(lease=True)
             if target:
                 target["action"] = name
@@ -146,7 +146,7 @@ class ManualHub:
                 target.update(forward_m_s=forward, right_m_s=right, up_m_s=up, yaw_clockwise_rad_s=yaw)
                 self.send("velocity_body", target)
             return
-        print("commands: acquire, release, arm, disarm, takeoff <m>, land, velocity_control_start, velocity_control_stop, velocity <f> <r> <u> <yaw>, quit")
+        print("commands: acquire, release, arm, disarm, takeoff <m>, land, reboot, velocity_control_start, velocity_control_stop, velocity <f> <r> <u> <yaw>, quit")
 
     def run(self) -> None:
         print("commands: acquire, arm, takeoff 2, velocity_control_start, velocity 0 0 0 0, land, release, quit")

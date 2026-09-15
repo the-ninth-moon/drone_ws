@@ -33,6 +33,10 @@ PYTHONPATH=tools python3 -m drone_client.v1_test_controller --port 8081 --drone-
 
 控制顺序为：`acquire` → `arm` → `takeoff 2` → 确认已离地且飞行稳定 → `velocity_control_start` → `velocity ...` → `land` → `disarm` → `release`。`takeoff` 绝不会隐式 arm。
 
+`reboot` 是单独的实机维护动作：只有 `config.v1.hardware.yaml` 声明它，且 agent 会要求
+飞控已连接、已上锁、已落地。执行前归零，成功后自动失效当前 lease；飞控重新连接后必须
+重新取得控制权。SITL 配置不声明该能力，发送该动作会得到 `UNSUPPORTED_ACTION`。
+
 ## 统一启动入口
 
 在 `drone_ws` 根目录使用：
@@ -57,4 +61,10 @@ SITL 的 `run_sim.sh` 与此脚本默认使用 ROS Domain `42`，可与本机真
 
 ```bash
 V1_ROS_DOMAIN_ID=0 V1_HUB_HOST=192.168.1.10 ./start_connect_server
+```
+
+实机需要重启飞控能力时，额外指定硬件配置：
+
+```bash
+V1_ROS_DOMAIN_ID=0 V1_AGENT_CONFIG=tools/drone_client/config.v1.hardware.yaml ./start_connect_server
 ```

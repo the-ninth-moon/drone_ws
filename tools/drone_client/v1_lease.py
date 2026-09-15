@@ -67,6 +67,10 @@ class V1ControlLease:
         self._clear()
         return True
 
+    def clear(self) -> None:
+        """Drop control after a local safety event such as FC reboot."""
+        self._clear()
+
     def expire_if_needed(self, timeout_s: float = 3.0) -> bool:
         """Release and return True when an active lease passed its deadline."""
         if not self.active() or self._last_heartbeat_at is None:

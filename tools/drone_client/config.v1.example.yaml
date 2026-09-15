@@ -21,6 +21,7 @@ drone_client:
     - disarm
     - takeoff
     - land
+    - reboot
     - velocity_control_start
     - velocity_control_stop
     - velocity_body

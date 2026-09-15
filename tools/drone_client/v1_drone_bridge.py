@@ -273,6 +273,11 @@ class V1DroneBridge(Node):
             self._store_immediate(message, result, None)
             self._send_discrete_response(message, result, None)
             return
+        if data["action"] not in self._capabilities:
+            result = ("rejected", "UNSUPPORTED_ACTION", "action is not declared by this agent")
+            self._store_immediate(message, result, None)
+            self._send_discrete_response(message, result, None)
+            return
         if data["action"] == "takeoff" and not self._takeoff_min <= data["relative_altitude_m"] <= self._takeoff_max:
             result = ("rejected", "OUT_OF_RANGE", "takeoff altitude exceeds agent limits")
             self._store_immediate(message, result, None)
@@ -292,6 +297,11 @@ class V1DroneBridge(Node):
             self._airborne_stable_since = None
         if action == "land" and result[0] in {"accepted", "already_satisfied"}:
             self._airborne_stable_since = None
+        if action == "reboot" and result[0] == "accepted":
+            # FC reboot invalidates the operational context. Keep the agent
+            # alive to report reconnect state, but require a fresh lease.
+            self._publish_zero_velocity()
+            self._agent.invalidate_control()
         self._send_result(message, result)
 
     def _handle_velocity(self, message: dict[str, Any]) -> None:

@@ -22,6 +22,7 @@ _ACTION_SERVICES: dict[str, tuple[type, str]] = {
     "disarm": (SetBool, "/drone/control/arm"),
     "takeoff": (Takeoff, "/drone/control/takeoff"),
     "land": (Trigger, "/drone/control/land"),
+    "reboot": (Trigger, "/drone/control/reboot"),
     "velocity_control_start": (SetBool, "/drone/control/offboard"),
     "velocity_control_stop": (SetBool, "/drone/control/offboard"),
 }
@@ -90,6 +91,12 @@ class V1CommandExecutor:
             self._cache[key]["result"] = result
             return True, result
         request = self._request(action, data)
+        if action == "reboot":
+            # The flight-core service repeats these checks, but zero before
+            # issuing a maintenance command so stale velocity cannot survive
+            # a brief FC disconnect/reconnect.
+            self._publish_zero_velocity()
+            self._set_velocity_active(False)
         epoch = self._operation_epoch
         self._pending_action = action
         try:
@@ -148,6 +155,11 @@ class V1CommandExecutor:
         elif action == "land":
             if tel.landed:
                 return "already_satisfied", "ALREADY_SATISFIED", "already landed"
+        elif action == "reboot":
+            if tel.armed:
+                return "rejected", "NOT_LANDED", "disarm before rebooting the flight controller"
+            if tel.in_air or not tel.landed:
+                return "rejected", "NOT_LANDED", "vehicle is not confirmed landed"
         elif action == "velocity_control_start":
             if self._velocity_active():
                 return "already_satisfied", "ALREADY_SATISFIED", "velocity control already active"
