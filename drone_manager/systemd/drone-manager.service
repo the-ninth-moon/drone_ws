@@ -1,0 +1,16 @@
+[Unit]
+Description=Drone workstation local management page
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/drone_ws
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/drone_ws/drone_manager/scripts/drone-manager-server
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

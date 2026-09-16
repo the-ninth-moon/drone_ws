@@ -1,0 +1,17 @@
+[Unit]
+Description=Drone hardware MAVLink, MAVSDK and ROS 2 connection
+After=network.target
+PartOf=drone-autostart.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/drone_ws
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/drone_ws/run_hardware.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25
+KillMode=control-group
+
+[Install]
+WantedBy=drone-autostart.target

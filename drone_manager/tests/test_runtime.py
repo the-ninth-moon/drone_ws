@@ -1,0 +1,53 @@
+from __future__ import annotations
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from drone_manager.backend.catalog import Catalog
+from drone_manager.backend.runtime import Runtime
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class FakeRunner:
+    def __init__(self): self.calls = []
+    def __call__(self, args, **kwargs):
+        self.calls.append(args)
+        if args[2] == "show": return subprocess.CompletedProcess(args, 0, "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=123\nActiveEnterTimestamp=now\nResult=success\n", "")
+        if args[2] == "is-enabled": return subprocess.CompletedProcess(args, 0, "enabled\n", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+class RuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.catalog = Catalog(ROOT / "config" / "tasks.json")
+        self.runner = FakeRunner()
+        self.runtime = Runtime(self.catalog, self.runner)
+    def test_catalogue_has_expected_safe_tasks(self):
+        self.assertEqual(self.catalog.get("hardware").unit, "drone-hardware.service")
+        self.assertEqual(self.catalog.get("hardware").launcher, "run_hardware.sh")
+        self.assertFalse(self.catalog.get("sitl").autostart_allowed)
+        self.assertGreaterEqual(len(self.catalog.catalog_only), 5)
+    def test_actions_are_allowlisted(self):
+        self.runtime.action("hardware", "restart")
+        self.assertEqual(self.runner.calls[-1], ["systemctl", "--user", "restart", "drone-hardware.service"])
+        with self.assertRaises(ValueError): self.runtime.action("hardware", "exec")
+        with self.assertRaises(ValueError): self.runtime.action("not-a-task", "start")
+    def test_status_uses_property_names_not_command_output_order(self):
+        status = self.runtime.task_status(self.catalog.get("hardware"))
+        self.assertEqual(status["active_state"], "active")
+        self.assertEqual(status["main_pid"], "123")
+    def test_simulation_cannot_be_enabled_at_boot(self):
+        with self.assertRaises(ValueError): self.runtime.set_task_autostart("sitl", True)
+    def test_force_stop_requires_exact_confirmation(self):
+        with self.assertRaises(ValueError): self.runtime.force_stop("hardware", "yes")
+        self.runtime.force_stop("hardware", "FORCE STOP hardware")
+        self.assertIn("kill", self.runner.calls[-2])
+    def test_legacy_scan_is_workspace_and_marker_scoped(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            good = root / "42"; good.mkdir(); (good / "status").write_text("Name:x\nUid:\t%d\t%d\t%d\t%d\n" % ((__import__('os').getuid(),) * 4)); (good / "cmdline").write_bytes(b"python3\0/home/nvidia/drone_ws/tools/drone_web/app.py\0")
+            ignored = root / "43"; ignored.mkdir(); (ignored / "status").write_text("Name:x\nUid:\t%d\t%d\t%d\t%d\n" % ((0,) * 4)); (ignored / "cmdline").write_bytes(b"python3\0/home/nvidia/drone_ws/tools/drone_web/app.py\0")
+            found = Runtime(self.catalog, self.runner, root).legacy_processes()
+        self.assertEqual([item["pid"] for item in found], [42])
+
+if __name__ == "__main__": unittest.main()

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Drone Manager</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div><p class="eyebrow">ONBOARD COMPUTER</p><h1>Drone Manager</h1><p id="connection">正在读取本机服务状态…</p></div>
+      <div class="header-actions"><button id="refresh">刷新状态</button><button id="global-autostart" class="primary">读取中…</button></div>
+    </header>
+    <p class="notice">此页面只管理本机已登记的服务，默认仅监听 <code>127.0.0.1</code>。启动连接不代表解锁、起飞或取得无人机控制权。</p>
+    <section><h2>受管理任务</h2><div id="tasks" class="cards"></div></section>
+    <section><h2>遗留后台进程</h2><p class="hint">仅列出属于当前用户、位于 <code>~/drone_ws</code> 且匹配旧启动器特征的进程。普通停止先发送 SIGINT；强制结束会发送 SIGKILL。</p><div id="legacy" class="legacy"></div></section>
+    <section><h2>脚本目录</h2><p class="hint">下列入口已登记但不能由网页执行，以避免将飞行测试或任意脚本暴露为 Web 功能。</p><div id="catalog" class="catalog"></div></section>
+  </main>
+  <dialog id="log-dialog"><div class="dialog-header"><strong id="log-title">日志</strong><button onclick="logDialog.close()">关闭</button></div><pre id="logs"></pre></dialog>
+  <div id="toast" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

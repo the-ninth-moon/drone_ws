@@ -1,0 +1,17 @@
+[Unit]
+Description=Legacy local drone web page (compatibility only)
+After=drone-hardware.service
+PartOf=drone-autostart.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/drone_ws
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/drone_ws/drone_web.sh
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+
+[Install]
+WantedBy=drone-autostart.target
