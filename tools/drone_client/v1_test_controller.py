@@ -139,6 +139,14 @@ class ManualHub:
                 target.update(action="takeoff", relative_altitude_m=float(words[1]))
                 self.send("action", target)
             return
+        if name == "goto":
+            target = self._target(lease=True)
+            if target:
+                target.update(action="goto", x_m=float(words[1]), y_m=float(words[2]))
+                if len(words) > 3:
+                    target["z_m"] = float(words[3])
+                self.send("action", target)
+            return
         if name == "velocity":
             target = self._target(lease=True)
             if target:
@@ -146,10 +154,10 @@ class ManualHub:
                 target.update(forward_m_s=forward, right_m_s=right, up_m_s=up, yaw_clockwise_rad_s=yaw)
                 self.send("velocity_body", target)
             return
-        print("commands: acquire, release, arm, disarm, takeoff <m>, land, reboot, velocity_control_start, velocity_control_stop, velocity <f> <r> <u> <yaw>, quit")
+        print("commands: acquire, release, arm, disarm, takeoff <m>, land, reboot, velocity_control_start, velocity_control_stop, velocity <f> <r> <u> <yaw>, goto <x> <y> [z], quit")
 
     def run(self) -> None:
-        print("commands: acquire, arm, takeoff 2, velocity_control_start, velocity 0 0 0 0, land, release, quit")
+        print("commands: acquire, arm, takeoff 2, velocity_control_start, velocity 0 0 0 0, goto 12 -3 2, land, release, quit")
         try:
             while True:
                 self.receive()

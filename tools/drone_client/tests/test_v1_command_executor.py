@@ -122,11 +122,12 @@ class V1CommandExecutorTests(unittest.TestCase):
         self.telemetry = Telemetry()
         self.active = False
         self.zero_count = 0
+        self.goals = []
         self.node = Node()
         self.executor = V1CommandExecutor(
             self.node, self.telemetry, velocity_ready=lambda: True,
             velocity_active=lambda: self.active, set_velocity_active=self._set_active,
-            publish_zero_velocity=self._zero,
+            publish_zero_velocity=self._zero, publish_goal=self._goal,
         )
 
     def _set_active(self, value: bool) -> None:
@@ -134,6 +135,9 @@ class V1CommandExecutorTests(unittest.TestCase):
 
     def _zero(self) -> None:
         self.zero_count += 1
+
+    def _goal(self, x: float, y: float, z: float) -> None:
+        self.goals.append((x, y, z))
 
     def test_takeoff_requires_explicit_arm(self) -> None:
         self.telemetry.armed = False
@@ -156,6 +160,22 @@ class V1CommandExecutorTests(unittest.TestCase):
         )
         self.assertTrue(ack)
         self.assertEqual(result[:2], ("rejected", "NOT_AIRBORNE"))
+
+    def test_goto_requires_airborne_and_publishes_goal_not_a_service(self) -> None:
+        ack, result = self.executor.execute_async(
+            "hub", 30, {"action": "goto", "x_m": 5.0, "y_m": -2.0, "z_m": 2.0}, lambda _r: None,
+        )
+        self.assertTrue(ack)
+        self.assertEqual(result[:2], ("rejected", "NOT_AIRBORNE"))
+        self.assertEqual(self.goals, [])
+
+        self.telemetry.in_air = True
+        ack, result = self.executor.execute_async(
+            "hub", 31, {"action": "goto", "x_m": 5.0, "y_m": -2.0}, lambda _r: None,
+        )
+        self.assertTrue(ack)
+        self.assertEqual(result[:2], ("accepted", "ACCEPTED"))
+        self.assertEqual(self.goals, [(5.0, -2.0, 2.0)])
 
     def test_reboot_requires_disarmed_landed_state_and_uses_existing_service(self) -> None:
         self.telemetry.armed = True

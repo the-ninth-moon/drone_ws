@@ -56,6 +56,22 @@ class V1ContractTests(unittest.TestCase):
         })
         self.assertFalse(validate_message(message)[0])
 
+    def test_goto_requires_finite_local_xy_and_rejects_other_params(self) -> None:
+        base = {"target_session_id": AGENT, "window_id": WINDOW, "lease_id": LEASE, "action": "goto"}
+        self.assertTrue(validate_message(envelope("action", {**base, "x_m": 12.0, "y_m": -3.0}))[0])
+        self.assertTrue(validate_message(envelope("action", {**base, "x_m": 12.0, "y_m": -3.0, "z_m": 2.0}))[0])
+        self.assertFalse(validate_message(envelope("action", {**base, "y_m": -3.0}))[0])
+        self.assertFalse(validate_message(envelope("action", {**base, "x_m": 2000.0, "y_m": 0.0}))[0])
+        self.assertFalse(validate_message(envelope("action", {**base, "x_m": 1.0, "y_m": 2.0, "z_m": 50.0}))[0])
+        self.assertFalse(validate_message(envelope("action", {**base, "x_m": 1.0, "y_m": 2.0, "relative_altitude_m": 2.0}))[0])
+
+    def test_goto_parameters_are_invalid_on_other_actions(self) -> None:
+        message = envelope("action", {
+            "target_session_id": AGENT, "window_id": WINDOW, "lease_id": LEASE,
+            "action": "arm", "x_m": 1.0, "y_m": 2.0,
+        })
+        self.assertFalse(validate_message(message)[0])
+
     def test_reboot_is_a_parameterless_v1_action(self) -> None:
         message = envelope("action", {
             "target_session_id": AGENT, "window_id": WINDOW, "lease_id": LEASE,

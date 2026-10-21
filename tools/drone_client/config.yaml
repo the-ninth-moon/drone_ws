@@ -25,3 +25,4 @@ drone_client:
     - velocity_control_start
     - velocity_control_stop
     - velocity_body
+    - goto

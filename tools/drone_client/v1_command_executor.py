@@ -35,6 +35,7 @@ class V1CommandExecutor:
         self, node: Node, telemetry: Any, *, velocity_ready: Callable[[], bool],
         velocity_active: Callable[[], bool], set_velocity_active: Callable[[bool], None],
         publish_zero_velocity: Callable[[], None],
+        publish_goal: Callable[[float, float, float], None],
     ) -> None:
         self._node = node
         self._telemetry = telemetry
@@ -42,6 +43,7 @@ class V1CommandExecutor:
         self._velocity_active = velocity_active
         self._set_velocity_active = set_velocity_active
         self._publish_zero_velocity = publish_zero_velocity
+        self._publish_goal = publish_goal
         self._clients: dict[tuple[type, str], Any] = {
             item: node.create_client(*item) for item in set(_ACTION_SERVICES.values())
         }
@@ -54,7 +56,7 @@ class V1CommandExecutor:
     ) -> tuple[bool, Result | None]:
         """Register a request, return its ACK decision, and dispatch asynchronously."""
         action = data.get("action")
-        if action not in _ACTION_SERVICES:
+        if action not in _ACTION_SERVICES and action != "goto":
             return False, ("rejected", "UNSUPPORTED_ACTION", "unsupported action")
         key = f"{session_id}:{sequence}"
         fingerprint = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -73,6 +75,19 @@ class V1CommandExecutor:
         self._cache[key] = {"fingerprint": fingerprint, "result": precheck, "stored_at": time.monotonic()}
         if precheck is not None:
             return True, precheck
+
+        if action == "goto":
+            # goto is a fire-and-forget publish (not a ROS service): the YOPO
+            # policy node consumes the goal from /move_base_simple/goal.
+            try:
+                self._publish_goal(
+                    float(data["x_m"]), float(data["y_m"]), float(data.get("z_m", 2.0))
+                )
+                result: Result = ("accepted", "ACCEPTED", "goal published")
+            except Exception as exc:  # noqa: BLE001
+                result = ("failed", "EXECUTION_FAILED", str(exc)[:160])
+            self._cache[key]["result"] = result
+            return True, result
 
         is_stop = action in {"land", "velocity_control_stop"}
         if self._pending_action is not None and not is_stop:
@@ -171,6 +186,11 @@ class V1CommandExecutor:
                 return "rejected", "CONTROL_NOT_READY", "takeoff climb is not yet stable"
         elif action == "velocity_control_stop" and not self._velocity_active():
             return "already_satisfied", "ALREADY_SATISFIED", "velocity control already inactive"
+        elif action == "goto":
+            if not tel.armed:
+                return "rejected", "NOT_ARMED", "vehicle is not armed"
+            if not tel.in_air:
+                return "rejected", "NOT_AIRBORNE", "vehicle is not airborne"
         return None
 
     @staticmethod

@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 import rclpy
-from geometry_msgs.msg import TwistStamped
+from geometry_msgs.msg import PoseStamped, TwistStamped
 from rclpy.node import Node
 
 from .telemetry_reporter import TelemetryReporter
@@ -72,7 +72,7 @@ class V1DroneBridge(Node):
         self._takeoff_max = float(cfg.get("takeoff_max_relative_altitude_m", 20.0))
         self._capabilities = list(cfg.get("capabilities", [
             "arm", "disarm", "takeoff", "land", "velocity_control_start",
-            "velocity_control_stop", "velocity_body",
+            "velocity_control_stop", "velocity_body", "goto",
         ]))
         self._validate_config()
 
@@ -85,11 +85,14 @@ class V1DroneBridge(Node):
         self._telemetry = TelemetryReporter(self)
         self._telemetry.start()
         self._cmd_pub = self.create_publisher(TwistStamped, "/drone/cmd_vel", 10)
+        # YOPO goal topic; a V1 "goto" action is published here.
+        self._goal_pub = self.create_publisher(PoseStamped, "/move_base_simple/goal", 10)
         self._commands = V1CommandExecutor(
             self, self._telemetry, velocity_ready=self._velocity_ready,
             velocity_active=lambda: self._agent.velocity_control_active,
             set_velocity_active=self._agent.set_velocity_control_active,
             publish_zero_velocity=self._publish_zero_velocity,
+            publish_goal=self._publish_goal,
         )
 
         self._transport = UdpTransport(self._hub_ip, self._hub_port, self._local_port)
@@ -410,6 +413,16 @@ class V1DroneBridge(Node):
         command.header.stamp = self.get_clock().now().to_msg()
         command.header.frame_id = "base_link"
         self._cmd_pub.publish(command)
+
+    def _publish_goal(self, x_m: float, y_m: float, z_m: float) -> None:
+        goal = PoseStamped()
+        goal.header.stamp = self.get_clock().now().to_msg()
+        goal.header.frame_id = "world"
+        goal.pose.position.x = float(x_m)
+        goal.pose.position.y = float(y_m)
+        goal.pose.position.z = float(z_m)
+        goal.pose.orientation.w = 1.0
+        self._goal_pub.publish(goal)
 
     def destroy_node(self) -> bool:
         # Ctrl-C can make the ROS context invalid before ``rclpy.spin``

@@ -31,8 +31,13 @@ MESSAGE_TYPES = frozenset({
 })
 ACTIONS = frozenset({
     "arm", "disarm", "takeoff", "land", "reboot",
-    "velocity_control_start", "velocity_control_stop",
+    "velocity_control_start", "velocity_control_stop", "goto",
 })
+# Maximum |x| / |y| for a goto goal, and the accepted altitude band.  The
+# onboard agent may enforce tighter limits from its own configuration.
+MAX_GOTO_ABS_M = 1000.0
+MIN_GOTO_ALTITUDE_M = 0.5
+MAX_GOTO_ALTITUDE_M = 20.0
 CAPABILITIES = ACTIONS | {"velocity_body"}
 RESULT_STATUS_CODES = {
     "accepted": {"ACCEPTED"},
@@ -132,7 +137,7 @@ def _validate_data(message_type: str, data: dict[str, Any]) -> str | None:
             return "data.role must be vehicle_agent"
         if not all(isinstance(data[key], str) and 1 <= len(data[key]) <= limit for key, limit in (("vehicle", 32), ("hostname", 64))):
             return "data.vehicle or data.hostname is invalid"
-        if not isinstance(data["capabilities"], list) or len(data["capabilities"]) > 8:
+        if not isinstance(data["capabilities"], list) or len(data["capabilities"]) > 16:
             return "data.capabilities is invalid"
         if len(set(data["capabilities"])) != len(data["capabilities"]) or not set(data["capabilities"]).issubset(CAPABILITIES):
             return "data.capabilities contains unsupported or duplicate values"
@@ -195,7 +200,25 @@ def _validate_data(message_type: str, data: dict[str, Any]) -> str | None:
         altitude = data.get("relative_altitude_m")
         if action == "takeoff":
             return None if _finite_number(altitude) and 0.5 <= altitude <= 20 else "takeoff requires relative_altitude_m in [0.5, 20]"
-        return "relative_altitude_m is only valid for takeoff" if "relative_altitude_m" in data else None
+        if action == "goto":
+            missing = _require(data, ("x_m", "y_m"))
+            if missing:
+                return missing
+            if not _finite_number(data["x_m"]) or not _finite_number(data["y_m"]):
+                return "goto requires finite x_m and y_m"
+            if abs(data["x_m"]) > MAX_GOTO_ABS_M or abs(data["y_m"]) > MAX_GOTO_ABS_M:
+                return f"goto x_m/y_m must be within +/-{MAX_GOTO_ABS_M:g} m"
+            z = data.get("z_m")
+            if z is not None and not (_finite_number(z) and MIN_GOTO_ALTITUDE_M <= z <= MAX_GOTO_ALTITUDE_M):
+                return "goto z_m must be within [0.5, 20]"
+            if "relative_altitude_m" in data:
+                return "relative_altitude_m is not valid for goto"
+            return None
+        if "relative_altitude_m" in data:
+            return "relative_altitude_m is only valid for takeoff"
+        if any(field in data for field in ("x_m", "y_m", "z_m")):
+            return "goto parameters are only valid for the goto action"
+        return None
     if message_type in {"command_ack", "heartbeat_response"}:
         missing = _require(data, ("request_session_id", "request_sequence"))
         if missing:
