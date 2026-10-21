@@ -26,6 +26,11 @@ mkdir -p "${LOG_DIR}"
 export ROS_LOG_DIR="${ROS_LOG_DIR:-${LOG_DIR}/ros}"
 mkdir -p "${ROS_LOG_DIR}"
 export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
+# Keep local SITL separate from a real vehicle's ROS graph, exactly like
+# run_sim.sh.  Without this the camera SITL would share domain 0 with an
+# onboard hardware stack.
+SITL_ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID:-42}"
+export ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID}"
 
 source /opt/ros/humble/setup.bash
 source "${ROOT_DIR}/install/setup.bash"
