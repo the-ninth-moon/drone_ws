@@ -25,6 +25,8 @@ class RuntimeTests(unittest.TestCase):
     def test_catalogue_has_expected_safe_tasks(self):
         self.assertEqual(self.catalog.get("hardware").unit, "drone-hardware.service")
         self.assertEqual(self.catalog.get("hardware").launcher, "run_hardware.sh")
+        self.assertEqual(self.catalog.get("vins_hardware").unit, "drone-vins.service")
+        self.assertTrue(self.catalog.get("vins_hardware").autostart_allowed)
         self.assertFalse(self.catalog.get("sitl").autostart_allowed)
         self.assertGreaterEqual(len(self.catalog.catalog_only), 5)
     def test_actions_are_allowlisted(self):

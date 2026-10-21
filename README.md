@@ -71,3 +71,15 @@ docs/                    # 使用说明、架构、运行时、SITL 与 PX4 文�
 
 详细文档见 [docs/使用说明.md](docs/使用说明.md)、[docs/architecture.md](docs/architecture.md)、[docs/runtime.md](docs/runtime.md) 和 [docs/sitl.md](docs/sitl.md)。
 新的 V1 网页入口位于 `drone_server`，不要用旧 `drone_web.sh` 进行 V1 联调。
+
+## VINS-Fusion 外部视觉
+
+实机接入 VINS-Fusion（D435i 双目 + IMU）到 PX4 EKF2 的说明见
+[docs/vins_px4.md](docs/vins_px4.md)。机载侧走 MAVSDK `mocap.set_odometry`，
+复用同一条飞控串口，不需要 MAVROS 或 uXRCE-DDS：
+
+```bash
+./run_vins_hardware.sh                 # 用实机 ROS 域启动 VINS
+python3 tools/vins_px4_params.py       # 只读查看 EKF2_EV_* 参数
+python3 tools/vins_mount_calibrate.py  # 标定相机/IMU 安装旋转
+```

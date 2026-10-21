@@ -20,6 +20,10 @@ drone_px4_node（MAVSDK + ROS 2）
 MAVSDK 作为库集成在该节点中，不需要单独启动 MAVLink 代理、MAVROS 或
 `MicroXRCEAgent`。
 
+VINS-Fusion 的外部视觉也由该节点转发：`/odometry`（VIO）→ MAVSDK
+`mocap.set_odometry` → MAVLink `ODOMETRY` → PX4 EKF2。详见
+[vins_px4.md](vins_px4.md)。
+
 ## 边界规则
 
 - 上层程序只使用 `/drone/*`；

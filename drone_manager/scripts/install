@@ -4,7 +4,7 @@ set -Ee -o pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UNIT_SOURCE="${ROOT_DIR}/drone_manager/systemd"
 UNIT_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
-UNITS=(drone-autostart.target drone-hardware.service drone-v1-hardware.service drone-sitl.service drone-sitl-camera.service drone-v1-sim.service drone-legacy-web.service drone-manager.service)
+UNITS=(drone-autostart.target drone-hardware.service drone-v1-hardware.service drone-vins.service drone-sitl.service drone-sitl-camera.service drone-v1-sim.service drone-legacy-web.service drone-manager.service)
 
 usage() {
   cat <<'EOF'
@@ -39,9 +39,11 @@ elif [[ "${2:-}" == "--enable-linger" ]]; then
   sudo loginctl enable-linger "${USER}"
 fi
 
-systemctl --user start drone-manager.service
+systemctl --user restart drone-manager.service
 if [[ "${1:-}" == "--start-enabled" || "${2:-}" == "--start-enabled" ]]; then
   systemctl --user start drone-autostart.target
 fi
 echo "Installed Drone Manager units. Open http://127.0.0.1:8090"
+echo "VINS (drone-vins.service) is installed but not enabled at boot; enable it in the manager page"
+echo "or with: ${ROOT_DIR}/drone_manager/scripts/drone-manager autostart on vins_hardware"
 echo "For pre-login boot, run once: ${ROOT_DIR}/drone_manager/scripts/install --enable-linger"

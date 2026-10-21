@@ -1,6 +1,6 @@
 # Drone Manager
 
-`drone_manager` 是机载电脑本地运行管理系统。它通过受白名单约束的 user systemd service 管理飞控连接、V1 Hub bridge、仿真、旧页面和自身；不包含飞行动作，也不能执行任意 Shell 命令。
+`drone_manager` 是机载电脑本地运行管理系统。它通过受白名单约束的 user systemd service 管理飞控连接、V1 Hub bridge、VINS 外部视觉、仿真、旧页面和自身；不包含飞行动作，也不能执行任意 Shell 命令。
 
 管理网页默认只监听 `http://127.0.0.1:8090`。若需从另一台设备访问，应先使用 SSH 端口转发；不要直接暴露管理端口到局域网或公网。
 
@@ -27,6 +27,8 @@ cd ~/drone_ws
 ./drone_manager/scripts/drone-manager status hardware
 ./drone_manager/scripts/drone-manager start hardware
 ./drone_manager/scripts/drone-manager restart v1_hardware
+./drone_manager/scripts/drone-manager start vins_hardware
+./drone_manager/scripts/drone-manager status vins_hardware
 ./drone_manager/scripts/drone-manager logs hardware
 ./drone_manager/scripts/drone-manager autostart off
 ./drone_manager/scripts/drone-manager autostart on hardware

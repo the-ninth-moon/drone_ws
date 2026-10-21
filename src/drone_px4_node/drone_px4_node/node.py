@@ -24,6 +24,7 @@ from .command_store import CommandStore
 from .frame_transform import mavsdk_quaternion_to_ros
 from .mavsdk_connection import MavsdkConnection
 from .offboard_stream import OffboardStream
+from .vision_bridge import VisionBridge
 
 
 @dataclass
@@ -54,6 +55,10 @@ class DronePx4Node(Node):
         self.declare_parameter("max_yaw_rate_rad_s", 1.5)
         self.declare_parameter("simulation", False)
         self.declare_parameter("sitl_takeoff_altitude_acceptance_m", 0.0)
+        # PX4's COM_ARM_WO_GPS=1 permits arming without a global/home position.
+        # MAVSDK's is_armable is stricter and includes both, which would block
+        # an EV-only indoor setup even though PX4 accepts the arm command.
+        self.declare_parameter("arm_require_global_position", True)
         uri = self.get_parameter("connection_uri").get_parameter_value().string_value
         timeout = self.get_parameter("command_timeout_s").value
         max_speed = self.get_parameter("max_speed_m_s").value
@@ -61,6 +66,9 @@ class DronePx4Node(Node):
         self._simulation = self.get_parameter("simulation").get_parameter_value().bool_value
         self._sitl_takeoff_altitude_acceptance_m = float(
             self.get_parameter("sitl_takeoff_altitude_acceptance_m").value
+        )
+        self._arm_require_global_position = bool(
+            self.get_parameter("arm_require_global_position").value
         )
         if not 0.0 <= self._sitl_takeoff_altitude_acceptance_m <= 1.0:
             raise ValueError("sitl_takeoff_altitude_acceptance_m must be within [0, 1]")
@@ -85,9 +93,15 @@ class DronePx4Node(Node):
         self.reboot_srv = self.create_service(Trigger, "/drone/control/reboot", self._reboot)
         self.create_timer(0.05, self._publish_state)
         self.create_timer(0.1, self._publish_telemetry)
+        # Optional VIO -> PX4 external vision (same MAVSDK link, no extra port).
+        self._vision = VisionBridge(self, self._connection, self._snapshot_copy)
 
         self.get_logger().info(f"connecting to PX4 MAVLink via MAVSDK: {uri}")
         self._connection.start()
+
+    def _snapshot_copy(self) -> Snapshot:
+        with self._lock:
+            return Snapshot(**self._snapshot.__dict__)
 
     def _on_connection(self, connected: bool, status: str) -> None:
         if self._shutting_down:
@@ -164,7 +178,7 @@ class DronePx4Node(Node):
             return response
         if request.data:
             health = self._snapshot.health
-            if health is not None and not health.is_armable:
+            if health is not None and not self._armable(health):
                 response.success = False
                 response.message = "PX4 not ready to arm: " + self._arm_blockers(health)
                 return response
@@ -174,8 +188,27 @@ class DronePx4Node(Node):
         response.success, response.message = self._result(future)
         return response
 
-    @staticmethod
-    def _arm_blockers(health) -> str:
+    def _armable(self, health) -> bool:
+        """Arming readiness, optionally without a global/home position.
+
+        With ``arm_require_global_position=false`` this mirrors PX4's own
+        ``COM_ARM_WO_GPS=1`` policy: gyro/accel/mag calibration and a valid
+        local position are enough.  PX4 still enforces RC/safety-switch checks.
+        """
+        if health is None:
+            return False
+        if not (
+            health.is_gyrometer_calibration_ok
+            and health.is_accelerometer_calibration_ok
+            and health.is_magnetometer_calibration_ok
+            and health.is_local_position_ok
+        ):
+            return False
+        if self._arm_require_global_position:
+            return bool(health.is_global_position_ok and health.is_home_position_ok)
+        return True
+
+    def _arm_blockers(self, health) -> str:
         checks = []
         if not health.is_gyrometer_calibration_ok:
             checks.append("gyro cal")
@@ -185,10 +218,11 @@ class DronePx4Node(Node):
             checks.append("mag cal")
         if not health.is_local_position_ok:
             checks.append("local position")
-        if not health.is_global_position_ok:
-            checks.append("global position")
-        if not health.is_home_position_ok:
-            checks.append("home position")
+        if self._arm_require_global_position:
+            if not health.is_global_position_ok:
+                checks.append("global position")
+            if not health.is_home_position_ok:
+                checks.append("home position")
         return ", ".join(checks) if checks else "preflight checks failed (check RC/safety switch)"
 
     def _takeoff(self, request, response):
@@ -279,13 +313,26 @@ class DronePx4Node(Node):
         message.failsafe_known = False
         health = snapshot.health
         message.health_known = health is not None
-        message.armable = bool(health.is_armable) if health else False
+        message.armable = self._armable(health)
         message.local_position_ok = bool(health.is_local_position_ok) if health else False
         message.global_position_ok = bool(health.is_global_position_ok) if health else False
         message.home_position_ok = bool(health.is_home_position_ok) if health else False
         message.flight_mode = snapshot.flight_mode
         message.status = snapshot.connection_status
-        message.relative_altitude_m = float(snapshot.position.relative_altitude_m) if snapshot.position else 0.0
+        # Prefer the EKF local z (same frame as Offboard control and
+        # /drone/telemetry/odometry).  EV-only setups can report
+        # position.relative_altitude_m == 0 forever because it is derived from
+        # the global/baro altitude, which has no valid source without GPS.
+        if (
+            snapshot.position_velocity_ned is not None
+            and health is not None
+            and health.is_local_position_ok
+        ):
+            message.relative_altitude_m = -float(snapshot.position_velocity_ned.position.down_m)
+        elif snapshot.position is not None:
+            message.relative_altitude_m = float(snapshot.position.relative_altitude_m)
+        else:
+            message.relative_altitude_m = 0.0
         self.state_pub.publish(message)
 
     def _publish_telemetry(self) -> None:

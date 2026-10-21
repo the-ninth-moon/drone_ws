@@ -10,7 +10,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # ----- Connection settings: normally, only change these two values. -----
 # For local SITL + Hub on this computer, keep 127.0.0.1 and 8081.
 # For hardware or another LAN computer, set this to the Hub computer's LAN IP.
-V1_HUB_HOST="${V1_HUB_HOST:-127.0.0.1}"
+V1_HUB_HOST="${V1_HUB_HOST:-172.22.75.144}"
 V1_HUB_PORT="${V1_HUB_PORT:-8081}"
 
 # ROS domain 42 is reserved by default for local SITL.  For hardware, set
