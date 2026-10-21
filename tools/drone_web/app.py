@@ -87,12 +87,14 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
                 "position_x": snapshot.position_x,
                 "position_y": snapshot.position_y,
                 "position_z": snapshot.position_z,
+                "yaw_deg": snapshot.yaw_deg,
                 "armable": snapshot.armable,
                 "local_position_ok": snapshot.local_position_ok,
                 "global_position_ok": snapshot.global_position_ok,
                 "home_position_ok": snapshot.home_position_ok,
                 "battery_voltage_v": snapshot.battery_voltage_v,
                 "battery_remaining_percent": snapshot.battery_remaining_percent,
+                "goal_subscribers": bridge.goal_subscribers(),
             }
         )
         with _sse_lock:
@@ -186,6 +188,23 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
             yaw=float(data.get("yaw", 0.0)),
         )
         return jsonify({"success": True})
+
+    @app.route("/api/goal", methods=["POST"])
+    def api_goal():
+        """Send a YOPO goal (map click).
+
+        Expects JSON ``{"x": <east m>, "y": <north m>, "z": <alt m>}``.  The
+        goal is published on ``/move_base_simple/goal`` for the YOPO policy
+        node; the aircraft must be airborne and in offboard for it to take
+        effect.
+        """
+        data = request.get_json(force=True)
+        ok = bridge.publish_goal(
+            x=float(data.get("x", 0.0)),
+            y=float(data.get("y", 0.0)),
+            z=float(data.get("z", 2.0)),
+        )
+        return jsonify({"success": ok, "subscribers": bridge.goal_subscribers()})
 
     # ------------------------------------------------------------------
     # Shutdown hook — send zero velocity before exiting

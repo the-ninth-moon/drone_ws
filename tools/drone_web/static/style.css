@@ -164,3 +164,34 @@ body {
 .reboot { background: #3a3a5a; color: #ccd6ff; }
 .reboot:hover { background: #4a4a70; }
 .reboot:disabled { background: #2a2a3a; color: #556; cursor: not-allowed; }
+
+/* ---------------------------------------------------------------------
+   Map / YOPO goal panel
+   --------------------------------------------------------------------- */
+
+#map-panel {
+  background: #16213e;
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 16px;
+}
+
+#map-canvas {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+#map-info {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #8892b0;
+  font-family: "SF Mono", "Cascadia Code", monospace;
+}
+
+#goal-text { color: #e7c14a; white-space: nowrap; }
