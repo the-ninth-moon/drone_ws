@@ -10,5 +10,6 @@ Modules are split by responsibility so that each file owns one concern:
 - ``flight_commands`` – discrete actions (arm, takeoff, land, offboard)
 - ``velocity_control`` – continuous velocity setpoint publishing
 - ``state_monitor``   – telemetry subscriptions that update the shared snapshot
+- ``vins_service``    – fixed restart of ``drone-vins.service`` (ground only)
 - ``app``             – Flask entry-point, routes, and SSE stream
 """

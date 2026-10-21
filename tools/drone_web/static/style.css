@@ -165,6 +165,10 @@ body {
 .reboot:hover { background: #4a4a70; }
 .reboot:disabled { background: #2a2a3a; color: #556; cursor: not-allowed; }
 
+.vins { background: #2a4a52; color: #cbeef5; }
+.vins:hover { background: #356070; }
+.vins:disabled { background: #22333a; color: #556; cursor: not-allowed; }
+
 /* ---------------------------------------------------------------------
    Map / YOPO goal panel
    --------------------------------------------------------------------- */

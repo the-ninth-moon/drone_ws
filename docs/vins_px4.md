@@ -238,6 +238,11 @@ cd ~/drone_ws
 ./drone_manager/scripts/drone-manager autostart on vins_hardware
 ```
 
+旧本地控制页（`./drone_web.sh`，unit `drone-legacy-web.service`）的维护区也有
+`⟳ RESTART VINS`：它只执行固定的 `systemctl --user restart drone-vins.service`，
+不接受任何浏览器参数；空中会被拒绝，落地后才可重对齐。该页本身也可以像其他实机
+任务一样，在管理页上单独设为开机启动。
+
 `drone-vins.service` 会在 `vins_node` 退出后自动重启（`start_vins.sh` 对子进程死亡返回 0，所以 unit 用 `Restart=always`）。VINS 的详细日志仍在 `/tmp/opencode/vins_logs/`，管理页的“日志”按钮显示的是 unit 的标准输出。
 
 VINS 通常需要一点运动激励才会进入 `NON_LINEAR` 并发布 `/odometry`。刚启动时桥接会打印：

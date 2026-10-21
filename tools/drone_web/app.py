@@ -15,6 +15,7 @@ Endpoint summary
 ``POST /api/takeoff``       – one-shot auto-takeoff
 ``POST /api/land``          – land + disarm
 ``POST /api/reboot``        – reboot the flight controller (ground only)
+``POST /api/vins/restart``  – restart the VINS-Fusion estimator (ground only)
 ``POST /api/velocity``      – publish ``{x, y, z, yaw}`` to ``/drone/cmd_vel``
 """
 
@@ -42,17 +43,23 @@ from drone_web.flight_commands import FlightCommands  # noqa: E402
 from drone_web.ros_bridge import RosBridge  # noqa: E402
 from drone_web.state_monitor import StateMonitor  # noqa: E402
 from drone_web.velocity_control import VelocityControl  # noqa: E402
+from drone_web.vins_service import VinsService, restart_blocked_reason  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / "templates"
 STATIC = ROOT / "static"
 
 
-def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
+def create_app(
+    speed: float = 0.5,
+    yaw_rate: float = 0.5,
+    vins_service: VinsService | None = None,
+) -> Flask:
     """Build the Flask application and its ROS 2 dependencies.
 
     The ROS node is started once and kept alive for the lifetime of the
-    server process.
+    server process.  *vins_service* is injectable so the maintenance route can
+    be exercised without touching the real user systemd manager.
     """
     app = Flask("drone_web", template_folder=str(TEMPLATES), static_folder=str(STATIC))
 
@@ -65,6 +72,7 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
     monitor.attach(bridge.node)
     flight = FlightCommands(bridge)
     vel = VelocityControl(bridge)
+    vins = vins_service if vins_service is not None else VinsService()
 
     # SSE fan-out — each connected client gets a queue; a single timer
     # thread pushes snapshots into every queue at ~5 Hz.
@@ -172,6 +180,20 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
     def api_reboot():
         """Reboot the flight controller (only allowed while disarmed on ground)."""
         ok, msg = flight.reboot()
+        return jsonify({"success": ok, "message": msg})
+
+    @app.route("/api/vins/restart", methods=["POST"])
+    def api_vins_restart():
+        """Restart the VINS-Fusion estimator service.
+
+        The unit is fixed in ``vins_service``; the request carries no
+        parameters.  Airborne restarts are refused because VINS is PX4's only
+        external-vision source and only re-aligns on the ground.
+        """
+        blocked = restart_blocked_reason(in_air=bridge.get_state().in_air)
+        if blocked:
+            return jsonify({"success": False, "message": blocked})
+        ok, msg = vins.restart()
         return jsonify({"success": ok, "message": msg})
 
     @app.route("/api/velocity", methods=["POST"])

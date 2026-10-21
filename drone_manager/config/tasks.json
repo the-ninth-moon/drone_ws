@@ -8,7 +8,7 @@
     {"id": "sitl", "label": "PX4 SITL / Gazebo", "unit": "drone-sitl.service", "launcher": "run_sim.sh", "kind": "session", "autostart_allowed": false, "description": "标准 PX4 SITL 和 Gazebo 仿真会话；默认绝不随开机启动。", "logs": ["/tmp/drone_px4"]},
     {"id": "sitl_camera", "label": "PX4 SITL 深度相机", "unit": "drone-sitl-camera.service", "launcher": "run_sim_camera.sh", "kind": "session", "autostart_allowed": false, "description": "带 Gazebo RGB/Depth 相机桥接的仿真会话；默认绝不随开机启动。", "logs": ["/tmp/drone_px4"]},
     {"id": "v1_sim", "label": "仿真 V1 Hub 连接", "unit": "drone-v1-sim.service", "launcher": "start_connect_server_sim.sh", "kind": "session", "autostart_allowed": false, "description": "将 Domain 42 的 SITL ROS 图连接到 V1 Hub。", "logs": []},
-    {"id": "legacy_web", "label": "旧版本地 Web 控制页", "unit": "drone-legacy-web.service", "launcher": "drone_web.sh", "kind": "service", "autostart_allowed": false, "description": "旧 drone_web 页面，仅为兼容保留；新飞行控制应使用 V1 Hub 页面。", "logs": []},
+    {"id": "legacy_web", "label": "旧版本地 Web 控制页", "unit": "drone-legacy-web.service", "launcher": "drone_web.sh", "kind": "service", "autostart_allowed": true, "description": "旧 drone_web 页面，仅为兼容保留；新飞行控制应使用 V1 Hub 页面。该页也是 VINS 重启入口，可按需设为开机启动。", "logs": []},
     {"id": "manager", "label": "机载电脑管理页", "unit": "drone-manager.service", "launcher": "drone_manager/scripts/drone-manager-server", "kind": "service", "autostart_allowed": false, "description": "本地任务管理网页自身。", "logs": []}
   ],
   "catalog_only": [

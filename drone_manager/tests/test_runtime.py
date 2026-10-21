@@ -27,6 +27,10 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.catalog.get("hardware").launcher, "run_hardware.sh")
         self.assertEqual(self.catalog.get("vins_hardware").unit, "drone-vins.service")
         self.assertTrue(self.catalog.get("vins_hardware").autostart_allowed)
+        # The legacy page hosts the fixed VINS restart entry, so it may be
+        # selected for boot from the manager page like the other hardware tasks.
+        self.assertEqual(self.catalog.get("legacy_web").unit, "drone-legacy-web.service")
+        self.assertTrue(self.catalog.get("legacy_web").autostart_allowed)
         self.assertFalse(self.catalog.get("sitl").autostart_allowed)
         self.assertGreaterEqual(len(self.catalog.catalog_only), 5)
     def test_actions_are_allowlisted(self):
@@ -40,6 +44,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(status["main_pid"], "123")
     def test_simulation_cannot_be_enabled_at_boot(self):
         with self.assertRaises(ValueError): self.runtime.set_task_autostart("sitl", True)
+    def test_legacy_page_can_be_selected_for_boot(self):
+        self.runtime.set_task_autostart("legacy_web", True)
+        self.assertEqual(self.runner.calls[-1], ["systemctl", "--user", "enable", "drone-legacy-web.service"])
+        self.runtime.set_task_autostart("legacy_web", False)
+        self.assertEqual(self.runner.calls[-1], ["systemctl", "--user", "disable", "drone-legacy-web.service"])
     def test_force_stop_requires_exact_confirmation(self):
         with self.assertRaises(ValueError): self.runtime.force_stop("hardware", "yes")
         self.runtime.force_stop("hardware", "FORCE STOP hardware")

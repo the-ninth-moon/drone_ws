@@ -4,6 +4,7 @@
  * - SSE stream for real-time flight state
  * - press-and-hold direction buttons with touch support
  * - one-click takeoff / land buttons
+ * - maintenance actions: reboot flight controller, restart VINS estimator
  * - safety zero-velocity on page unload
  */
 
@@ -38,6 +39,7 @@ document.addEventListener("DOMContentLoaded", () => {
     btnTakeoff: document.getElementById("btn-takeoff"),
     btnLand:    document.getElementById("btn-land"),
     btnReboot:  document.getElementById("btn-reboot"),
+    btnVins:    document.getElementById("btn-vins"),
     dirButtons: document.querySelectorAll(".dir-btn"),
     mapCanvas:  document.getElementById("map-canvas"),
     yawText:    document.getElementById("yaw-text"),
@@ -116,6 +118,9 @@ function updateButtonStates(s) {
   els.btnTakeoff.disabled = !s.connected || s.in_air || !s.armable;
   els.btnLand.disabled = !s.connected || s.landed;
   els.btnReboot.disabled = !s.connected || s.in_air || s.armed;
+  // VINS is independent of the flight-controller link, so a disconnected PX4
+  // must not lock the estimator recovery button; only an airborne vehicle does.
+  els.btnVins.disabled = Boolean(s.in_air);
 }
 
 // -----------------------------------------------------------------------
@@ -241,6 +246,20 @@ function initActionButtons() {
         if (!data.success) alert("Reboot failed: " + data.message);
       })
       .catch(() => alert("Reboot request failed — check server"));
+  });
+
+  els.btnVins.addEventListener("click", () => {
+    if (!confirm(
+      "Restart the VINS-Fusion estimator?\n\n" +
+      "External vision stops until it re-aligns on the ground."
+    )) return;
+    els.btnVins.disabled = true;
+    fetch("/api/vins/restart", { method: "POST" })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!data.success) alert("VINS restart failed: " + data.message);
+      })
+      .catch(() => alert("VINS restart request failed — check server"));
   });
 }
 
