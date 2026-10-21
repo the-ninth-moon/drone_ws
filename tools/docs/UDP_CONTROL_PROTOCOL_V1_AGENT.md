@@ -33,6 +33,10 @@ PYTHONPATH=tools python3 -m drone_client.v1_test_controller --port 8081 --drone-
 
 控制顺序为：`acquire` → `arm` → `takeoff 2` → 确认已离地且飞行稳定 → `velocity_control_start` → `velocity ...` → `land` → `disarm` → `release`。`takeoff` 绝不会隐式 arm。
 
+`goto x y [z]` 是本地 ENU 目标点（相对 Home，单位 m；z 缺省 2.0），agent 会把它发布到
+`/move_base_simple/goal` 交给 YOPO 局部规划器；前置条件为已解锁且已离地。它本身不产生
+速度，YOPO 与 `yopo_px4_bridge` 必须已启动并处于 offboard，目标才会被执行。
+
 `reboot` 是单独的实机维护动作：只有 `config.v1.hardware.yaml` 声明它，且 agent 会要求
 飞控已连接、已上锁、已落地。执行前归零，成功后自动失效当前 lease；飞控重新连接后必须
 重新取得控制权。SITL 配置不声明该能力，发送该动作会得到 `UNSUPPORTED_ACTION`。
