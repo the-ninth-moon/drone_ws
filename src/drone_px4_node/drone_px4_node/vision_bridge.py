@@ -105,7 +105,6 @@ class VisionBridge:
         self._last_vio_mono = 0.0
         self._last_stamp_s = 0.0
         self._last_send_mono = 0.0
-        self._last_debug_mono = 0.0
         self._last_error_mono = 0.0
         self._last_residual = float("nan")
         self._sent = 0
@@ -147,12 +146,29 @@ class VisionBridge:
         if not self._enabled:
             return
         now = time.monotonic()
+        stamp_s = float(msg.header.stamp.sec) + float(msg.header.stamp.nanosec) * 1e-9
+        previous_mono = self._last_vio_mono
+        # VINS restarts (or a bag loops) invalidate the alignment.
+        jump = abs(stamp_s - self._last_stamp_s) if self._last_stamp_s else 0.0
+        if self._aligner.aligned and (stamp_s < self._last_stamp_s - 0.5 or jump > 5.0):
+            self._drop_alignment("VIO timestamp jumped")
+        if self._aligner.aligned and (now - previous_mono) > self._realign_gap:
+            snapshot = self._snapshot()
+            if snapshot.landed:
+                self._drop_alignment("VIO stream restarted")
+        self._last_stamp_s = stamp_s
+        self._last_vio_mono = now
+
+        # /imu_propagate arrives at ~200 Hz while at most vision_max_rate_hz
+        # messages per second are forwarded.  Drop throttled samples here,
+        # before any numpy work; this kept the node noticeably cheaper at
+        # 30 Hz EV.  _last_send_mono stays 0 until the first forward, so
+        # alignment (which happens before any send) is never gated.
+        if (now - self._last_send_mono) < (1.0 / self._max_rate):
+            return
+
         position = np.array(
-            [
-                msg.pose.pose.position.x,
-                msg.pose.pose.position.y,
-                msg.pose.pose.position.z,
-            ],
+            [msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z],
             dtype=float,
         )
         orientation = msg.pose.pose.orientation
@@ -173,19 +189,6 @@ class VisionBridge:
         if norm < 1e-6 or not math.isfinite(norm):
             return
         quaternion = quaternion / norm
-
-        stamp_s = float(msg.header.stamp.sec) + float(msg.header.stamp.nanosec) * 1e-9
-        previous_mono = self._last_vio_mono
-        # VINS restarts (or a bag loops) invalidate the alignment.
-        jump = abs(stamp_s - self._last_stamp_s) if self._last_stamp_s else 0.0
-        if self._aligner.aligned and (stamp_s < self._last_stamp_s - 0.5 or jump > 5.0):
-            self._drop_alignment("VIO timestamp jumped")
-        if self._aligner.aligned and (now - previous_mono) > self._realign_gap:
-            snapshot = self._snapshot()
-            if snapshot.landed:
-                self._drop_alignment("VIO stream restarted")
-        self._last_stamp_s = stamp_s
-        self._last_vio_mono = now
 
         sample = VisionSample(position=position, quaternion=quaternion, velocity=velocity)
 
@@ -439,9 +442,9 @@ class VisionBridge:
             )
 
     def _publish_debug(self, position_ned: np.ndarray, quat_ned_frd: np.ndarray, now: float) -> None:
-        if now - self._last_debug_mono < 0.1:
-            return
-        self._last_debug_mono = now
+        # Called from _forward, which already throttles to vision_max_rate_hz,
+        # so this topic mirrors the rate actually sent to PX4.  It used to be
+        # capped at 10 Hz, which made the web page under-report the EV rate.
         position, quat = ned_frd_to_ros_odom(position_ned, quat_ned_frd)
         message = Odometry()
         message.header.stamp = self._node.get_clock().now().to_msg()

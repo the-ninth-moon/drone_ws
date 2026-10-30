@@ -1,6 +1,7 @@
 """Thread-safe latest velocity command storage and timeout policy."""
 
 from dataclasses import dataclass
+import math
 import threading
 import time
 
@@ -30,10 +31,20 @@ class CommandStore:
         if not all(map(lambda value: abs(float(value)) < 1000.0, values)):
             return False, "velocity contains an invalid value"
         with self._lock:
+            x = max(-self.max_speed_m_s, min(self.max_speed_m_s, float(x)))
+            y = max(-self.max_speed_m_s, min(self.max_speed_m_s, float(y)))
+            z = max(-self.max_speed_m_s, min(self.max_speed_m_s, float(z)))
+            # Per-axis clamping alone lets a diagonal command reach
+            # sqrt(3) * max_speed_m_s.  Clamp the vector norm as well so the
+            # configured limit is a real speed limit for every client.
+            norm = math.sqrt(x * x + y * y + z * z)
+            if self.max_speed_m_s > 0.0 and norm > self.max_speed_m_s:
+                scale = self.max_speed_m_s / norm
+                x, y, z = x * scale, y * scale, z * scale
             self._command = VelocityCommand(
-                x=max(-self.max_speed_m_s, min(self.max_speed_m_s, float(x))),
-                y=max(-self.max_speed_m_s, min(self.max_speed_m_s, float(y))),
-                z=max(-self.max_speed_m_s, min(self.max_speed_m_s, float(z))),
+                x=x,
+                y=y,
+                z=z,
                 yaw_rate=max(-self.max_yaw_rate, min(self.max_yaw_rate, float(yaw_rate))),
                 frame_id=frame_id,
                 received_monotonic=time.monotonic(),

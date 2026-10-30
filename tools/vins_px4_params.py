@@ -18,6 +18,15 @@ Examples
     # outdoor: VIO aids position/velocity, GPS keeps the height/heading reference
     tools/vins_px4_params.py --preset outdoor --apply
 
+    # back to GPS-only flight (no onboard computer / VINS / external vision)
+    tools/vins_px4_params.py --preset gps --apply --reboot
+
+    # single config for both: GPS when present, VINS when present, fused when both
+    tools/vins_px4_params.py --preset hybrid --apply --reboot
+
+    # VINS horizontal only (barometric height, GPS off)
+    tools/vins_px4_params.py --preset vins --apply --reboot
+
     # camera/IMU lever arm relative to the vehicle CoG, body FRD (m)
     tools/vins_px4_params.py --ev-pos 0.10 0.0 -0.05 --apply
 """
@@ -74,6 +83,42 @@ PRESETS = {
         "EKF2_EVP_NOISE": 0.05,
         "EKF2_EVV_NOISE": 0.10,
         "EKF2_EVA_NOISE": 0.05,
+    },
+    "gps": {
+        # Pure GPS flight: no onboard computer, no VINS, no external vision.
+        # The indoor preset turns GPS off entirely, which leaves EKF2 with no
+        # position or height source and blocks Position (loiter) mode.
+        "EKF2_EV_CTRL": 0,    # external vision off
+        "EKF2_HGT_REF": 1,    # height reference = GPS (@reboot_required)
+        "EKF2_GPS_CTRL": 7,   # GPS for horizontal position, height, 3D velocity
+    },
+    "vins": {
+        # VINS for *horizontal* positioning only.  Vertical position stays
+        # barometric so a drifting VIO z cannot pull the EKF altitude, and GPS
+        # is switched off entirely (indoor use).
+        # EKF2_EV_CTRL bits: 1 horizontal position, 2 vertical position,
+        # 4 3D velocity, 8 yaw -> 13 = horizontal + velocity + yaw, no vz pos.
+        "EKF2_EV_CTRL": 13,
+        "EKF2_GPS_CTRL": 0,
+        "EKF2_HGT_REF": 0,    # baro (@reboot_required)
+        "EKF2_BARO_CTRL": 1,
+    },
+    "hybrid": {
+        # One configuration for both flight modes.  EKF2 is a fusion filter:
+        # every enabled source that actually delivers data is used, so GPS-only,
+        # VINS-only and GPS+VINS all work without re-tuning.  The single
+        # non-automatic part is the height datum below.
+        "EKF2_GPS_CTRL": 7,    # GPS position + altitude + 3D velocity
+        # 13 = horizontal position + 3D velocity + yaw.  Vertical position from
+        # VINS is deliberately *not* enabled (that would be 15): VINS z has
+        # never been trusted here and is a proven divergence path.
+        "EKF2_EV_CTRL": 13,
+        # Baro is the only height datum guaranteed to exist with or without
+        # GPS/VINS; EKF2 still fuses GPS altitude and EV horizontal position on
+        # top of it.  Use "indoor" (vision datum) when indoor height quality
+        # matters more than a single configuration.
+        "EKF2_HGT_REF": 0,     # height reference = baro (@reboot_required)
+        "EKF2_BARO_CTRL": 1,
     },
     "read": {},
 }
