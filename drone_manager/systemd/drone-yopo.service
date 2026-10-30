@@ -1,0 +1,21 @@
+[Unit]
+Description=YOPO autonomy stack (policy node + PX4 bridge)
+After=network.target drone-hardware.service
+PartOf=drone-autostart.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/drone_ws
+Environment=PYTHONUNBUFFERED=1
+Environment=HARDWARE_ROS_DOMAIN_ID=0
+Environment=YOPO_LOG_DIR=/tmp/opencode/yopo_logs
+ExecStart=%h/drone_ws/run_yopo_hardware.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25
+KillMode=control-group
+
+[Install]
+WantedBy=drone-autostart.target

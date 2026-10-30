@@ -116,7 +116,7 @@ python3 tools/vins_mount_calibrate.py
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `vision_enabled` | `true` | 总开关；VINS 没跑时桥接只等待，不发送 |
-| `vision_topic` | `/odometry` | VINS 的 IMU body 里程计 |
+| `vision_topic` | `/imu_propagate` | VINS 的 IMU body 位姿；`/imu_propagate` 是 IMU 传播态（~200 Hz），`/odometry` 是优化态（每帧一次，受相机 30 fps 限制） |
 | `vision_mount_rpy_deg` | `[90,0,90]` | `C`，必须用标定工具确认 |
 | `vision_position_std_m` | `0.05` | ODOMETRY 位置标准差 |
 | `vision_roll_pitch_std_deg` / `vision_yaw_std_deg` | `1` / `2` | 姿态标准差 |
@@ -137,6 +137,65 @@ python3 tools/vins_mount_calibrate.py
 > PX4 的 `EKF2_EV_NOISE_MD=0`（默认）时，EKF 使用自己的
 > `EKF2_EVP_NOISE/EKV_NOISE/EVA_NOISE`，ODOMETRY 里的协方差只做下限。需要严格
 > 使用消息协方差时把 `EKF2_EV_NOISE_MD` 设为 1。
+
+### 输出频率与算力（2026-10-23 实测，6 核 A78AE）
+
+VINS 有两个可用输出：
+
+| 话题 | 内容 | 实测频率 |
+|---|---|---|
+| `/odometry` | 优化后的状态，每处理一帧发一次 | **13 Hz → 18–23 Hz**（改配置后） |
+| `/imu_propagate` | 两次优化之间的 IMU 传播态，位置/姿态/世界速度 | **~200 Hz** |
+| `/camera/camera/infra1/image_rect_raw` | 相机输入 | 30 fps |
+
+> 相机同时开深度时（给 YOPO 用），`depth_module.depth_profile` **必须**和
+> `infra_profile` 一样是 `640,480,30`。D435i 的深度和 IR 共用一个立体模块，
+> 只能跑一种模式：深度写成默认的 848×480 时驱动不报错、日志显示 profile 已打开，
+> 但深度话题 **一帧都不发**（实测 0 Hz）。`start_vins.sh` 已固定为 640×480。
+> 详见 [yopo_hardware.md](yopo_hardware.md#关键约束深度与-ir-立体必须同分辨率)。
+
+`/odometry` 的**物理上限就是相机帧率（30 Hz）**，不可能到 50 Hz。改动前它只有
+13 Hz，原因是估计器单线程串行、每帧约 77 ms，30 fps 的图只能处理 13 帧。
+整体 CPU 当时只用了 32%，所以瓶颈是**串行**而不是算力。
+
+`~/vins_ws/.../config/d435i_ir_stereo_imu_no_emitter/d435i_stereo_imu_config.yaml`
+的两处改动（VINS 侧，不在本仓库）：
+
+```yaml
+multiple_thread: 1     # 跟踪与优化并行；始终处理最新帧，不再积压
+max_solver_time: 0.02  # 原 0.04，单帧就超过 33 ms 预算
+```
+
+效果：`/odometry` 13 → 18–23 Hz；VINS CPU 154% → ~195%；整机 CPU 仍有约 1 个核
+空闲。继续压 `max_solver_time` 收益很小（0.03→0.02 只多 1 Hz），因为瓶颈已转到
+**前端特征跟踪**（约 44 ms/帧）；要再快只能减少 `max_cnt`、增大 `min_dist` 或关
+`flow_back`，都会牺牲精度。
+
+因此 PX4 的 EV 源改用 `/imu_propagate`、`vision_max_rate_hz: 30`：**实测 PX4
+拿到 ~27 Hz 的 EV**（延迟 ~10 ms），优化器仍以 ~20 Hz 修正它。30 Hz 足够 EKF2，
+50 Hz 只是余量，而且更费 CPU，所以默认取 30。
+
+桥接原来对每个 VIO 样本都做 numpy 映射；`/imu_propagate` 是 ~200 Hz，等于白算
+6/7。现在限流门提前到 numpy 之前，`drone-hardware.service` 从 ~81% 降到 ~67%。
+
+**整机 CPU 实测（30 Hz，6 核 A78AE）**
+
+| 占用方 | CPU |
+|---|---|
+| `drone-vins.service` | ~200–218% |
+| `drone-hardware.service` | ~67–72% |
+| `drone-legacy-web.service` | ~27% |
+| `drone-v1-hardware.service` | ~14% |
+| Chromium（开着本页面） | ~125% |
+| 其余桌面/系统 | ~50–80% |
+| **空闲** | **~0.9–1.0 核（约 16%）** |
+
+也就是说飞控这一套约占 3.3 核，浏览器占 1.25 核，真正空余只有 1 核左右。关掉浏览器
+或跑 headless 可以再多出 ~1.2 核。VINS 是最大头，若要显著省 CPU 只能降特征数或
+用 `/odometry`（~20 Hz，CPU 回到 ~36%）。
+
+> `/drone/telemetry/vision` 曾经被硬限流到 10 Hz，会让人误判“只转发了 10 Hz”；
+> 现在它按 `vision_max_rate_hz` 发布，可以直接当作真实发送速率看。
 
 ## PX4 参数（必须改）
 
@@ -186,8 +245,93 @@ python3 tools/vins_px4_params.py --preset outdoor --apply
 | `EKF2_GPS_CTRL` | `7` |
 
 `EKF2_HGT_REF` 修改后必须重启 PX4（可以断电重启，或用
-`tools/vins_px4_params.py --preset indoor --apply --reboot`，脚本会拒绝在解锁/空中时重启）。
+`tools/vins_px4_params.py --preset outdoor --apply --reboot`，脚本会拒绝在解锁/空中时重启）。
 `drone_px4_node` 的 USB 重连逻辑会自动恢复。
+
+### 只用 GPS（不接机载电脑）
+
+室内预设把 GPS 整个关掉了（`EKF2_GPS_CTRL=0`），高度基准也设成了 Vision
+（`EKF2_HGT_REF=3`）。如果这次不启动机载电脑、没有 VINS，EKF2 拿不到任何位置或
+高度来源，PX4 会**无法进入 Position（定点）模式**，通常还伴随 `armable=false`。
+
+切回纯 GPS：
+
+```bash
+python3 tools/vins_px4_params.py --preset gps --apply --reboot
+```
+
+等价于 `EKF2_GPS_CTRL=7`、`EKF2_HGT_REF=1`、`EKF2_EV_CTRL=0`。`EKF2_HGT_REF` 是
+`@reboot_required`，**必须重启飞控**才生效；`--reboot` 会拒绝在解锁/空中执行。
+不接机载电脑时也可以用 QGC 直接改这三项再重启。
+
+> 下次要用 VINS 时，重新执行 `--preset indoor --apply --reboot`。两个方向切换都要
+> 重启飞控，因为 `EKF2_HGT_REF` 需要重启。
+
+### 同时支持 GPS 与 VINS（hybrid）
+
+EKF2 是融合滤波器，不是二选一开关：`EKF2_GPS_CTRL` 与 `EKF2_EV_CTRL` 里置位的
+来源，**只要真的收到数据就会参与融合**。所以水平位置和三维速度天然就是「有 GPS
+用 GPS、有 VINS 用 VINS、两者都有就一起融合」，不需要额外切换。
+
+唯一不能自动切换的是**高度基准** `EKF2_HGT_REF`（`@reboot_required`）。参数说明
+明确写着「多个高度源同时启用时，高度估计**总会收敛到**本参数选定的参考源」，而且
+内核会强制打开该来源的融合位（`EKF2.cpp` 里的 `enabled by EKF2_HGT_REF` 告警）。
+它只能四选一：
+
+| `EKF2_HGT_REF` | 适用 | 缺该来源时 |
+|---|---|---|
+| `0` Baro | 两种场景都能飞（气压计始终存在） | 不会缺失 |
+| `1` GPS | 室外为主 | 室内无 GPS → 高度基准缺失 |
+| `3` Vision | 室内为主 | 室外无 VINS → 高度基准缺失 |
+| `2` Range | 定高/降落 | 需要测距仪 |
+
+一套参数两种场景都能飞（**2026-10-30 起本机常驻这一套**）：
+
+```bash
+python3 tools/vins_px4_params.py --preset hybrid --apply --reboot
+```
+
+即 `EKF2_GPS_CTRL=7`、`EKF2_EV_CTRL=13`、`EKF2_HGT_REF=0`、`EKF2_BARO_CTRL=1`。
+`COM_ARM_WO_GPS` 保持 1，否则室内无 GPS 时无法解锁。
+
+`EKF2_EV_CTRL` 用 **13** 而不是 15：位 1（EV 垂直位置）不置位，VINS 的 z 不参与
+融合，高度完全由气压计 + GPS 高度负责。VINS 的 z 在本机是已证实的分叉路径，
+不要重新打开。
+
+代价：室内高度**基准**是气压计，旋翼气流会让它漂一点；定高精度不如把基准设成
+Vision。如果室内定高比「一套参数通吃」更重要，临时用 `--preset indoor`
+（基准 = Vision），飞完切回来。
+
+> ⚠️ `hybrid` 是唯一一套「GPS 与 VINS 都能工作」的配置。`gps` 预设关掉 EV，
+> `vins`/`indoor` 预设把 `EKF2_GPS_CTRL` 设成 **0**（GPS 在 EKF2 里彻底关闭）。
+> 用 `vins` 预设去飞室外，GPS 有没有星都没用——永远进不了定点模式，而且重启
+> 飞控也不会恢复，因为参数是持久的。2026-10-30 户外那次「GPS 灯闪但进不了
+> Position」就是这个原因。
+
+### 只用 VINS 做水平定位（vins）
+
+如果 VIO 的 z 不可靠，可以让 VINS **只负责水平**，高度完全交给气压计、GPS 关闭：
+
+```bash
+python3 tools/vins_px4_params.py --preset vins --apply --reboot
+```
+
+| 参数 | 值 | 说明 |
+|---|---|---|
+| `EKF2_EV_CTRL` | `13` | 位 0 水平位置 + 位 2 三维速度 + 位 3 航向；**位 1（垂直位置）不置位** |
+| `EKF2_GPS_CTRL` | `0` | GPS 完全关闭（室内） |
+| `EKF2_HGT_REF` | `0` | 高度基准 = 气压计（`@reboot_required`） |
+| `EKF2_BARO_CTRL` | `1` | 气压计参与高度融合 |
+
+注意 13 = 1+4+8，只排除了**垂直位置**；速度仍是三维的（VINS 的 vz 会作为速度观测
+参与），航向也仍来自 VINS。要连航向都不要就用 `--ev-ctrl 5`；要彻底不用 VINS 的
+垂直信息，只能把速度位也去掉（`--ev-ctrl 1`，一般不建议）。
+
+没有 GPS 就没有 Home，`COM_ARM_WO_GPS=1` 与
+`arm_require_global_position: false` 必须保持，否则无法解锁；同时不要依赖 RTL。
+
+> `EKF2_EV_CTRL=15` 含 EV 航向位。VINS 不在时航向仍由磁罗盘提供（`EKF2_MAG_TYPE`
+> 默认会使用磁罗盘）；EV 航向主要在没有可信磁环境（室内）时起作用。
 
 ### 相机安装位置 `EKF2_EV_POS_*`
 
@@ -238,10 +382,21 @@ cd ~/drone_ws
 ./drone_manager/scripts/drone-manager autostart on vins_hardware
 ```
 
-旧本地控制页（`./drone_web.sh`，unit `drone-legacy-web.service`）的维护区也有
-`⟳ RESTART VINS`：它只执行固定的 `systemctl --user restart drone-vins.service`，
-不接受任何浏览器参数；空中会被拒绝，落地后才可重对齐。该页本身也可以像其他实机
-任务一样，在管理页上单独设为开机启动。
+旧本地控制页（`./drone_web.sh`，unit `drone-legacy-web.service`）的维护区有三个
+`⟳ REBOOT · …` 按钮，分别写入 `gps` / `hybrid` / `vins` 预设后再重启飞控：
+
+```
+⟳ REBOOT · GPS          只用 GPS
+⟳ REBOOT · GPS+VINS     两者融合
+⟳ REBOOT · VINS         VINS 只做水平定位（高度=气压计，GPS 关闭）
+```
+
+浏览器只传 profile 名（`gps`/`hybrid`/`vins`），参数值全在服务端白名单里；先写参数，
+写入成功才重启；未连接、已解锁、空中都会被拒绝。
+
+同一区域还有 `⟳ RESTART VINS`：它只执行固定的
+`systemctl --user restart drone-vins.service`，不接受任何浏览器参数；空中会被拒绝，
+落地后才可重对齐。该页本身也可以像其他实机任务一样，在管理页上单独设为开机启动。
 
 `drone-vins.service` 会在 `vins_node` 退出后自动重启（`start_vins.sh` 对子进程死亡返回 0，所以 unit 用 `Restart=always`）。VINS 的详细日志仍在 `/tmp/opencode/vins_logs/`，管理页的“日志”按钮显示的是 unit 的标准输出。
 

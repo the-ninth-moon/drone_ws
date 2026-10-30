@@ -32,6 +32,11 @@ class Runtime:
     def set_task_autostart(self, task_id: str, enabled: bool) -> None:
         task = self.catalog.get(task_id)
         if not task.autostart_allowed: raise ValueError("this task is not allowed to start at boot")
+        # A missing unit file makes systemctl fail with a bare exit status.
+        # Report the real cause instead: enable/disable cannot work until the
+        # unit is installed again.
+        if self.task_status(task)["load_state"] == "not-found":
+            raise ValueError(f"{task.unit} is not installed; run drone_manager/scripts/install")
         self._systemctl("enable" if enabled else "disable", task.unit, check=True)
     def set_global_autostart(self, enabled: bool) -> None:
         self._systemctl("enable" if enabled else "disable", self.catalog.autostart_target, check=True)

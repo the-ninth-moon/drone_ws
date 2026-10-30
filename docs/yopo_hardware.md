@@ -1,0 +1,211 @@
+# YOPO 接入实机
+
+YOPO 是策略网络 + 局部轨迹规划器。实机侧复用仿真的同一套桥接，深度改用 D435i。
+**默认运行方式：GPS 定位 + YOPO 规划，VINS 不启动。**
+
+## 数据流
+
+```text
+D435i depth (640x480, 16UC1 毫米)
+        │  yopo_px4_bridge: ×0.001 → 米，再按 78.3°→90° 重映射到 160x96
+        ▼
+/depth_image ──► YOPO 策略节点（~/YOPO，源码不改）
+/sim/odom  ◄──── yopo_px4_bridge ◄── /drone/telemetry/odometry
+/move_base_simple/goal  ◄── 网页地图点击 / V1 goto / send_goal.sh
+        │
+        └──► /so3_control/pos_cmd (quadrotor_msgs/PositionCommand)
+                    │  v_world = v_ref + kp·(p_ref − p_now)
+                    │  v_body  = R(−yaw)·v_world
+                    ▼
+             /drone/cmd_vel ──► drone_px4_node ──► PX4 offboard
+```
+
+## 控制方式与限速
+
+**YOPO 不发姿态角。** 它输出的是 `quadrotor_msgs/PositionCommand`，字段只有：
+
+```
+position / velocity / acceleration / yaw / yaw_dot / kx / kv / trajectory_flag
+```
+
+没有任何姿态角或角速度字段。控制链是**位置/速度跟踪**：
+
+```
+YOPO PositionCommand
+   │  yopo_px4_bridge:
+   │    v_world  = v_ref + kp·(p_ref − p_now)      # 前馈 + 位置反馈
+   │    v_body   = R(−yaw)·v_world                 # 转到机体系
+   │    yaw_rate = yaw_dot + kyaw·Δyaw             # 航向角速度
+   ▼
+/drone/cmd_vel (TwistStamped, base_link)
+   │  drone_px4_node: MAVSDK Offboard set_velocity_body(VelocityBodyYawspeed)
+   ▼
+PX4 内部姿态/角速度控制器 → 电机
+```
+
+也就是说 PX4 自己闭环姿态，机载侧只给「机体速度 + 航向角速度」，没有直接把姿态角
+塞进飞控。
+
+### 限速（四层）
+
+| 层 | 位置 | 参数 | 值 |
+|---|---|---|---|
+| **规划** | `~/YOPO/YOPO/config/traj_opt.yaml` | `velocity` | 默认 2.0（`YOPO_MAX_VEL` 覆盖） |
+| 桥接 | `yopo_px4_bridge` | `max_speed_m_s` | **1.0**（矢量模，`YOPO_MAX_SPEED` 覆盖） |
+| 飞控节点 | `hardware.yaml` | `max_speed_m_s` | **5.0**（每轴 + 矢量模，所有客户端的公共上限） |
+| 桥接 | `yopo_px4_bridge` | `max_yaw_rate_rad_s` | 1.5（`YOPO_MAX_YAW_RATE`） |
+| 飞控节点 | `hardware.yaml` | `max_yaw_rate_rad_s` | **1.5**（手动飞行用，与 SITL 一致） |
+
+**YOPO 自己的速度配置是 `traj_opt.yaml` 里的 `velocity`**（注释写明 "velocity in
+testing (modifiable)"）。`policy/primitive.py` 的换算关系：
+
+```python
+ratio        = velocity / vel_max_train        # 测试时
+vel_max      = ratio * vel_max_train           # = velocity
+acc_max      = ratio² * acc_max_train          # 速度降 N 倍，加速度降 N² 倍
+segment_time = sgm_time / ratio                # 轨迹在时间上被拉长
+```
+
+所以它不是一个纯粹的「速度上限」，而是**整体时间尺度缩放**：
+
+| `velocity` | `vel_max` | `acc_max` | 单段时长 | 效果 |
+|---|---|---|---|---|
+| 6.0（训练值） | 6.0 | 6.0 | 1.67 s | 原始动态 |
+| 2.0（默认） | 2.0 | 0.67 | 5.0 s | 温和 |
+| 1.0 | 1.0 | **0.17** | 10.0 s | 极慢，实测参考速度只有 0.005 m/s |
+
+> `vel_max_train` / `acc_max_train` 是网络训练时的归一化系数，**绝对不能改**，
+> 改了会让网络输出整体失真。运行时用 `YOPO_MAX_VEL` 改 `velocity` 即可，它在
+> `yopo_hardware_main.py` 里于构造 `YopoNet` 之前写入 `cfg`。
+
+
+实测：把目标点设到 100 m 外（原本会让桥接饱和到 3 m/s），`/drone/cmd_vel` 的
+**最大速度模 = 1.0000 m/s**，符合预期。
+
+> 1 m/s 是 **YOPO 专属**限制，放在桥接层；飞控节点本身放宽到 5 m/s，这样手动
+> WASD、V1 虚拟摇杆等仍然可以飞得更快。要调整只改桥接的 `YOPO_MAX_SPEED`
+> （默认 1.0），不影响其他客户端；
+> 需要更高/更低的手动上限才改 `hardware.yaml` 的 `max_speed_m_s`。
+
+> 节点侧原来只做逐轴钳位，三轴同时给满时合成速度可达 √3 ≈ 1.73 m/s；现在改成
+> 逐轴 + 矢量模双重钳位，`max_speed_m_s` 才是一个真正的速度上限。
+
+## 组件
+
+| 位置 | 作用 |
+|---|---|
+| `run_yopo_hardware.sh`（本仓库） | 用实机域（`ROS_DOMAIN_ID=0`）调用 overlay 的硬件启动器 |
+| `~/yopo_px4_ws/scripts/start_yopo_hardware.sh` | 相机 → 桥接 → 策略节点；复用已在跑的相机 |
+| `~/yopo_px4_ws/scripts/yopo_hardware_main.py` | 硬件 settings（`env='simulation'`、`visualize=False`），**不改 YOPO 源码** |
+| `~/yopo_px4_ws/src/.../bridge_node.py` | 深度单位换算、FOV 重映射、`PositionCommand → /drone/cmd_vel`、安全兜底 |
+| `drone_manager/systemd/drone-yopo.service` | user unit，`Restart=on-failure`，**不随开机启动** |
+| `drone_manager/config/tasks.json` | 任务 `yopo_hardware`（`autostart_allowed: false`） |
+| `tools/drone_web/yopo_*.py` | 网页面板：状态、启停/重启、目标点 |
+
+## 部署与运行
+
+```bash
+# 1. 安装/刷新 unit（新增了 drone-yopo.service，必须重跑一次）
+cd ~/drone_ws && ./drone_manager/scripts/install
+
+# 2. 飞控就绪并已起飞进入 offboard 后，再启动自主飞行栈
+./drone_manager/scripts/drone-manager start yopo_hardware
+# 或网页 http://127.0.0.1:8000 的「YOPO 自主飞行」面板
+
+# 3. 下发目标（本地 ENU，米）——也可以直接点网页地图
+~/yopo_px4_ws/scripts/send_goal.sh 5 0 2
+```
+
+## 安全门：没有目标点就不动
+
+YOPO 一拿到 odom + 深度就会开始跟踪它配置里的默认目标（`[50,0,2]`）。实机启动器
+给桥接加了 `require_goal:=true`：
+
+> **在收到 `/move_base_simple/goal` 之前，桥接只发零速度。** 收到后日志打印
+> `operator goal received (...)` 才开始转换 YOPO 的命令。
+
+另外桥接自带：参考/里程计/深度断流 → 立即零速，5 s 后调用 `/drone/control/land`
+（仅在确认离地时）。
+
+## 实测（2026-10-25，本机）
+
+| 项目 | 值 |
+|---|---|
+| D435i 深度 | 640×480、`16UC1`（毫米）、30 fps（与 IR 立体同模式，见下节） |
+| 深度内参（640×480） | fx=fy=392.88、cx=318.49、cy=240.21 → **HFOV 78.3°、VFOV 62.9°** |
+| 桥接深度重映射 | 640×480 `78.3°` → 160×96 `90°×60°` |
+| `/sim/odom` | 10 Hz（跟随 `/drone/telemetry/odometry`） |
+| `/depth_image` | 24–30 Hz（等同相机深度帧率） |
+| `/drone/cmd_vel` | ~50 Hz（`publish_rate_hz`） |
+| YOPO 栈 CPU | ~1.3 核 + GPU 约 34% |
+| 内存 | 栈运行时可用内存 ~0.27 GB（整机 3.6 GB，已用 swap） |
+
+端到端验证：网页下发目标 `(5, 0, 2)` → 桥接日志 `operator goal received` →
+`/drone/cmd_vel` 由全零变为非零 → 面板判定 `ACTIVE / YOPO 正在输出`。
+
+## 关键约束：深度与 IR 立体必须同分辨率
+
+D435i 的深度和 IR1/IR2 来自同一个立体模块，**一次只能跑一种模式**。如果按
+「深度 848×480 + IR 640×480」去启动：
+
+- 驱动日志看起来完全正常（`Open profile: Depth Z16 848x480` + `RealSense Node Is Up`），
+  也没有任何报错；
+- 但 `/camera/camera/depth/image_rect_raw`、`depth/camera_info`、`depth/metadata`
+  全部 **0 Hz**——一帧都不出。
+
+实测（2026-10-30，本机）：
+
+| 配置 | infra1 | infra2 | depth |
+|---|---|---|---|
+| depth 848×480 + infra 640×480 | 30 Hz | 30 Hz | **0 Hz** |
+| depth 640×480 + infra 640×480 | 24 Hz | 24 Hz | **26 Hz** |
+
+VINS 的标定要求 IR 必须是 640×480，所以深度也钉在 640×480。两个启动器都已改成
+`depth_module.depth_profile:=640,480,30` + `depth_module.infra_profile:=640,480,30`。
+
+代价：640×480 深度的 HFOV 是 78.3°（848×480 是 88.7°），所以桥接的
+`depth_source_hfov_deg` 必须是 **78.3**，否则 FOV 重映射会把画面压扁。
+
+## 相机归属
+
+D435i 只能被一个进程占用：
+
+- 两个启动器都先检查 `/camera/camera/infra1/image_rect_raw` 是否已有发布者，有就复用，
+  没有才自己启动；**并且自己启动时都同时开 深度 + IR1 + IR2 + IMU（均 640×480）**。
+- 所以现在 **VINS 与 YOPO 的启动顺序无所谓**：谁先起，相机都同时具备 IR 立体与深度，
+  另一个直接接上来即可。
+- 只有启动相机的那个进程负责关掉 IR 投影（`depth_module.emitter_enabled 0`，标定是按
+  关投影做的）。投影关掉后，白墙/玻璃等无纹理表面的深度会更容易出现空洞。
+- 不要再用别的脚本开第三个 RealSense：第二个进程打开设备会失败（EBUSY），
+  并可能把正在跑的相机一起拖死——这正是「先开 YOPO 再开 VINS 就全废」的原因
+  （旧版 `start_vins.sh` 无条件自己起相机）。
+
+
+## 定位配置（2026-10-30 起）
+
+飞控现在常驻 `hybrid` 预设：`EKF2_GPS_CTRL=7` + `EKF2_EV_CTRL=13` +
+`EKF2_HGT_REF=0`（气压计高度基准）。室外有星时用 GPS，室内有 VINS 时用外部视觉，
+两者都有就融合——**一套参数通吃，飞行前不需要再切配置**。
+
+历史上的两个坑（都已修）：
+
+- **`vins`/`indoor` 预设会把 `EKF2_GPS_CTRL` 设成 0**，即 GPS 在 EKF2 里被彻底关掉。
+  这时就算 GPS 搜星正常、指示灯正常，也永远进不了定点模式（GPS 从未参与定位），
+  而且「重启飞控」也不会恢复——参数是持久的，重启只是重新读它。这就是 2026-10-30
+  户外「GPS 灯闪、进不了 Position」的原因。
+- **`gps` 预设的 `EKF2_HGT_REF=1`** 在无星环境会让高度基准缺失，本地 z 漂到
+  -57 m。改用气压计基准后，只需注意：飞控重启时会把高度零点按当前气压重设，
+  所以**地面静置时 `relative_altitude_m` 应该接近 0**；如果不接近 0，重启飞控即可
+  （本机实测室内场景曾偏到 +2.9 m，重启后回到 0.02 m）。
+
+
+## 资源与注意事项
+
+- 整机只有 3.6 GB 内存，YOPO 栈跑起来后可用内存只剩 ~0.27 GB，并已在使用
+  swap。真飞前建议关掉浏览器、`gnome-update-notifier` 等桌面进程。
+- YOPO 与 VINS 同时跑会更紧张（实测 6 核里约 3.3 核 + GPU 34%，VINS 输出从 18 Hz
+  掉到 11 Hz）；默认不开 VINS 自启动，靠 GPS。
+- 启动 YOPO **不会**解锁、起飞或进入 offboard；仍需按正常流程。
+- 停止 YOPO：`/drone/cmd_vel` 停止刷新，`drone_px4_node` 的 300 ms 看门狗发零速，
+  飞行器原地悬停；要落地就再按 LAND。
+- 首次实机测试请拆桨或系留，验证「断流 → 零速 → 自动降落」。

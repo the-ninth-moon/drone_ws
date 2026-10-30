@@ -7,6 +7,11 @@ PartOf=drone-autostart.target
 Type=simple
 WorkingDirectory=%h/drone_ws
 Environment=PYTHONUNBUFFERED=1
+# The page must share the flight stack's ROS graph, otherwise it never sees
+# /drone/state and leaves the flight-maintenance buttons disabled.  Keep this
+# equal to run_hardware.sh (HARDWARE_ROS_DOMAIN_ID, default 0); drone_web.sh
+# falls back to 42 (local SITL) when nothing is set here.
+Environment=ROS_DOMAIN_ID=0
 ExecStart=%h/drone_ws/drone_web.sh
 Restart=on-failure
 RestartSec=3

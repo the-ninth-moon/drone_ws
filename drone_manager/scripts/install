@@ -4,14 +4,14 @@ set -Ee -o pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UNIT_SOURCE="${ROOT_DIR}/drone_manager/systemd"
 UNIT_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
-UNITS=(drone-autostart.target drone-hardware.service drone-v1-hardware.service drone-vins.service drone-sitl.service drone-sitl-camera.service drone-v1-sim.service drone-legacy-web.service drone-manager.service)
+UNITS=(drone-autostart.target drone-hardware.service drone-v1-hardware.service drone-vins.service drone-yopo.service drone-sitl.service drone-sitl-camera.service drone-v1-sim.service drone-legacy-web.service drone-manager.service)
 
 usage() {
   cat <<'EOF'
 Usage: drone_manager/scripts/install [--start-enabled] [--enable-linger] [--uninstall]
   --start-enabled  Start the selected automatic-start target now.
   --enable-linger  Ask sudo to keep user services active before login after boot.
-  --uninstall      Stop manager tasks and remove only user-unit symlinks.
+  --uninstall      Stop manager tasks and remove only the installed unit copies.
 EOF
 }
 
@@ -26,7 +26,15 @@ case "${1:-}" in
 esac
 
 mkdir -p "${UNIT_DIR}"
-for unit in "${UNITS[@]}"; do ln -sfn "${UNIT_SOURCE}/${unit}" "${UNIT_DIR}/${unit}"; done
+# Copy the units instead of symlinking them into the unit directory.
+# systemctl --user disable removes every symlink in the unit directory that
+# points at the unit file — including a linked unit file itself.  With symlinks
+# that turns "disable autostart" into "uninstall the unit", and the next enable
+# fails with "Unit not found".  A real copy only loses the .wants symlink.
+for unit in "${UNITS[@]}"; do
+  rm -f "${UNIT_DIR}/${unit}"
+  cp "${UNIT_SOURCE}/${unit}" "${UNIT_DIR}/${unit}"
+done
 systemctl --user daemon-reload
 # The manager page is always available after login/boot. The target and the
 # two requested hardware tasks are selected for boot, but are not started in

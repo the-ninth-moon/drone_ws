@@ -32,6 +32,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.catalog.get("legacy_web").unit, "drone-legacy-web.service")
         self.assertTrue(self.catalog.get("legacy_web").autostart_allowed)
         self.assertFalse(self.catalog.get("sitl").autostart_allowed)
+        # Autonomy can be selected for boot from the manager page, but the
+        # install script never enables it: starting the policy stack is still
+        # an explicit operator decision.
+        self.assertEqual(self.catalog.get("yopo_hardware").unit, "drone-yopo.service")
+        self.assertTrue(self.catalog.get("yopo_hardware").autostart_allowed)
         self.assertGreaterEqual(len(self.catalog.catalog_only), 5)
     def test_actions_are_allowlisted(self):
         self.runtime.action("hardware", "restart")
@@ -44,6 +49,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(status["main_pid"], "123")
     def test_simulation_cannot_be_enabled_at_boot(self):
         with self.assertRaises(ValueError): self.runtime.set_task_autostart("sitl", True)
+    def test_autostart_reports_missing_unit(self):
+        class NotFoundRunner(FakeRunner):
+            def __call__(self, args, **kwargs):
+                self.calls.append(args)
+                if args[2] == "show":
+                    return subprocess.CompletedProcess(args, 0, "LoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\nActiveEnterTimestamp=\nResult=\n", "")
+                return subprocess.CompletedProcess(args, 1, "", "")
+        runtime = Runtime(self.catalog, NotFoundRunner())
+        with self.assertRaises(ValueError) as ctx: runtime.set_task_autostart("vins_hardware", True)
+        self.assertIn("not installed", str(ctx.exception))
+        self.assertIn("drone_manager/scripts/install", str(ctx.exception))
     def test_legacy_page_can_be_selected_for_boot(self):
         self.runtime.set_task_autostart("legacy_web", True)
         self.assertEqual(self.runner.calls[-1], ["systemctl", "--user", "enable", "drone-legacy-web.service"])
