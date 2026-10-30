@@ -11,5 +11,8 @@ Modules are split by responsibility so that each file owns one concern:
 - ``velocity_control`` – continuous velocity setpoint publishing
 - ``state_monitor``   – telemetry subscriptions that update the shared snapshot
 - ``vins_service``    – fixed restart of ``drone-vins.service`` (ground only)
+- ``vins_monitor``    – live VINS/EKF diagnostics snapshot
+- ``vins_metrics``    – pure helpers for the VINS diagnostics inference
+- ``reboot_profiles`` – whitelisted PX4 positioning presets for the reboot buttons
 - ``app``             – Flask entry-point, routes, and SSE stream
 """

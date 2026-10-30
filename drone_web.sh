@@ -7,6 +7,11 @@ export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
 export ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID:-${ROS_DOMAIN_ID:-42}}"
 source /opt/ros/humble/setup.bash
 source "${ROOT_DIR}/install/setup.bash"
+# quadrotor_msgs (YOPO) is optional: the page only uses it to tell whether the
+# policy node is actually producing /so3_control/pos_cmd.
+if [[ -f "${HOME}/YOPO/Controller/install/setup.bash" ]]; then
+  source "${HOME}/YOPO/Controller/install/setup.bash"
+fi
 set -u
 
 exec python3 "${ROOT_DIR}/tools/drone_web/app.py" "$@"

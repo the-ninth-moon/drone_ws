@@ -97,15 +97,63 @@
     <!-- Maintenance                                                       -->
     <!-- ================================================================ -->
     <div id="maintenance">
-      <button id="btn-reboot" class="action-btn reboot"
-              title="Reboot the flight controller (ground, disarmed only)">
-        ⟳ REBOOT FC
+      {% for name, profile in reboot_profiles.items() %}
+      <button class="action-btn reboot" data-profile="{{ name }}"
+              data-title="{{ profile.title }}"
+              title="{{ profile.title }}（需已落地、已上锁）">
+        ⟳ REBOOT · {{ profile.label }}
       </button>
+      {% endfor %}
       <button id="btn-vins" class="action-btn vins"
               title="Restart the VINS-Fusion estimator (ground only)">
         ⟳ RESTART VINS
       </button>
     </div>
+
+    <!-- ================================================================ -->
+    <!-- VINS / external-vision diagnostics                                -->
+    <!-- ================================================================ -->
+    <section id="vins-panel">
+      <div class="vins-head">
+        <span class="vins-title">VINS / 外部视觉</span>
+        <span id="vins-state" class="vins-badge off">OFF</span>
+      </div>
+      <div class="vins-grid">
+        <span>输出频率</span><b id="vins-rate">--</b>
+        <span>特征点</span><b id="vins-features">--</b>
+        <span>VINS 位置</span><b id="vins-pos">--</b>
+        <span>VINS 速度</span><b id="vins-speed">--</b>
+        <span>转发给 PX4</span><b id="vins-forward">--</b>
+        <span>水平偏差</span><b id="vins-delta">--</b>
+        <span>高度偏差</span><b id="vins-delta-v">--</b>
+        <span>姿态偏差</span><b id="vins-att">--</b>
+        <span>GPS</span><b id="vins-gps">--</b>
+      </div>
+      <div id="vins-verdict" class="vins-verdict">--</div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- YOPO autonomy stack                                               -->
+    <!-- ================================================================ -->
+    <section id="yopo-panel">
+      <div class="vins-head">
+        <span class="vins-title">YOPO 自主飞行</span>
+        <span id="yopo-state" class="vins-badge off">OFF</span>
+      </div>
+      <div class="vins-grid">
+        <span>YOPO 输出</span><b id="yopo-node">--</b>
+        <span>里程计 relay</span><b id="yopo-odom">--</b>
+        <span>深度图</span><b id="yopo-depth">--</b>
+        <span>控制输出</span><b id="yopo-cmd">--</b>
+        <span>目标点</span><b id="yopo-goal">--</b>
+      </div>
+      <div id="yopo-verdict" class="vins-verdict">--</div>
+      <div id="yopo-actions">
+        <button class="action-btn yopo" data-yopo="start">▶ START YOPO</button>
+        <button class="action-btn yopo-stop" data-yopo="stop">■ STOP YOPO</button>
+        <button class="action-btn yopo" data-yopo="restart">⟳ RESTART</button>
+      </div>
+    </section>
   </div>
 
   <script src="{{ url_for('static', filename='script.js') }}"></script>

@@ -32,7 +32,10 @@ class VinsServiceTests(unittest.TestCase):
         self.assertIn(VINS_UNIT, message)
         self.assertEqual(len(runner.calls), 1)
         argv, kwargs = runner.calls[0]
-        self.assertEqual(argv, ["systemctl", "--user", "restart", "drone-vins.service"])
+        # --no-block: the unit's stop can outlast any HTTP timeout.
+        self.assertEqual(
+            argv, ["systemctl", "--user", "restart", "--no-block", "drone-vins.service"]
+        )
         # The browser cannot inject a unit, an argument, or a shell string.
         self.assertFalse(kwargs.get("shell", False))
 

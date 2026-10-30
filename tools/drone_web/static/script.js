@@ -19,6 +19,11 @@ const CMD_MS = 100;
 // Track whether a server-side takeoff is already in progress so we don't
 // double-tap arm+takeoff when the user clicks frantically.
 let takeoffBusy = false;
+// VINS restarts asynchronously: it needs a few seconds to stop plus the
+// RealSense/camera start-up before it publishes again, so hold the button
+// during that window instead of queueing a second restart.
+const VINS_SETTLE_MS = 20000;
+let vinsRestartPending = false;
 
 // -----------------------------------------------------------------------
 // Initialisation
@@ -38,13 +43,32 @@ document.addEventListener("DOMContentLoaded", () => {
     posZ:       document.getElementById("pos-z"),
     btnTakeoff: document.getElementById("btn-takeoff"),
     btnLand:    document.getElementById("btn-land"),
-    btnReboot:  document.getElementById("btn-reboot"),
+    rebootButtons: document.querySelectorAll("[data-profile]"),
     btnVins:    document.getElementById("btn-vins"),
     dirButtons: document.querySelectorAll(".dir-btn"),
     mapCanvas:  document.getElementById("map-canvas"),
     yawText:    document.getElementById("yaw-text"),
     goalText:   document.getElementById("goal-text"),
     mapHint:    document.getElementById("map-hint"),
+    vinsState:   document.getElementById("vins-state"),
+    vinsRate:    document.getElementById("vins-rate"),
+    vinsFeatures:document.getElementById("vins-features"),
+    vinsPos:     document.getElementById("vins-pos"),
+    vinsSpeed:   document.getElementById("vins-speed"),
+    vinsForward: document.getElementById("vins-forward"),
+    vinsDelta:   document.getElementById("vins-delta"),
+    vinsDeltaV:  document.getElementById("vins-delta-v"),
+    vinsAtt:     document.getElementById("vins-att"),
+    vinsGps:     document.getElementById("vins-gps"),
+    vinsVerdict: document.getElementById("vins-verdict"),
+    yopoState:   document.getElementById("yopo-state"),
+    yopoNode:    document.getElementById("yopo-node"),
+    yopoOdom:    document.getElementById("yopo-odom"),
+    yopoDepth:   document.getElementById("yopo-depth"),
+    yopoCmd:     document.getElementById("yopo-cmd"),
+    yopoGoal:    document.getElementById("yopo-goal"),
+    yopoVerdict: document.getElementById("yopo-verdict"),
+    yopoButtons: document.querySelectorAll("[data-yopo]"),
   };
 
   initSSE();
@@ -65,6 +89,8 @@ function initSSE() {
       const state = JSON.parse(evt.data);
       updateStatusBar(state);
       updateButtonStates(state);
+      updateVins(state.vins);
+      updateYopo(state.yopo);
     } catch (_) { /* ignore malformed frames */ }
   };
   source.onerror = () => {
@@ -117,10 +143,108 @@ function updateReadiness(s) {
 function updateButtonStates(s) {
   els.btnTakeoff.disabled = !s.connected || s.in_air || !s.armable;
   els.btnLand.disabled = !s.connected || s.landed;
-  els.btnReboot.disabled = !s.connected || s.in_air || s.armed;
+  // Both positioning-profile reboot buttons share the same safety gate.
+  els.rebootButtons.forEach((btn) => {
+    btn.disabled = !s.connected || s.in_air || s.armed;
+  });
   // VINS is independent of the flight-controller link, so a disconnected PX4
   // must not lock the estimator recovery button; only an airborne vehicle does.
-  els.btnVins.disabled = Boolean(s.in_air);
+  els.btnVins.disabled = Boolean(s.in_air) || vinsRestartPending;
+}
+
+// -----------------------------------------------------------------------
+// VINS / external-vision diagnostics
+//
+// VINS publishes no quality number, so the panel shows the observable
+// signals: output rate, tracked feature count, and how closely the pose
+// forwarded to PX4 agrees with the EKF pose the flight controller is using.
+// -----------------------------------------------------------------------
+
+const VINS_STATE_LABEL = { ok: "OK", waiting: "WAITING", stale: "STALE", off: "OFF" };
+
+function num(value, digits = 2) {
+  return value === null || value === undefined ? "--" : value.toFixed(digits);
+}
+
+function vec3(value) {
+  return Array.isArray(value) ? value.map((v) => v.toFixed(2)).join(", ") : "--";
+}
+
+function updateVins(v) {
+  if (!v) return;
+
+  els.vinsState.textContent = VINS_STATE_LABEL[v.state] || v.state || "--";
+  els.vinsState.className = "vins-badge " + (v.state || "off");
+
+  els.vinsRate.textContent = v.rate_hz == null ? "--" : v.rate_hz.toFixed(1) + " Hz";
+
+  const feats = [];
+  if (v.points != null) feats.push(v.points + " 点");
+  if (v.features != null) feats.push(v.features + " 跟踪");
+  els.vinsFeatures.textContent = feats.length ? feats.join(" / ") : "--";
+
+  els.vinsPos.textContent = vec3(v.position);
+  els.vinsSpeed.textContent = num(v.speed_m_s) + (v.speed_m_s == null ? "" : " m/s");
+
+  els.vinsForward.textContent = v.forward_age_ms == null
+    ? "--"
+    : (v.forward_rate_hz == null ? "0.0" : v.forward_rate_hz.toFixed(1)) +
+      " Hz · " + v.forward_age_ms + " ms";
+
+  // Horizontal disagreement means the EKF is not tracking VINS.  A vertical
+  // offset alone can just be a different height datum (e.g. barometric
+  // EKF2_HGT_REF), so the two are shown separately.
+  els.vinsDelta.textContent = v.delta_h_m == null ? "--" : v.delta_h_m.toFixed(2) + " m";
+  els.vinsDeltaV.textContent = v.delta_v_m == null ? "--" : v.delta_v_m.toFixed(2) + " m";
+  els.vinsAtt.textContent = v.attitude_deg == null ? "--" : v.attitude_deg.toFixed(1) + "°";
+
+  // This node maps MAVSDK's fix_type >= 2 to NavSatStatus.FIX (0); -1 is no fix.
+  els.vinsGps.textContent = v.gps_fix == null ? "--" : v.gps_fix >= 0 ? "fix" : "no fix";
+
+  els.vinsVerdict.textContent = v.verdict || "--";
+  els.vinsVerdict.className = "vins-verdict " + (v.level || "none");
+}
+
+// -----------------------------------------------------------------------
+// YOPO autonomy stack
+// -----------------------------------------------------------------------
+
+const YOPO_STATE_LABEL = {
+  off: "OFF",
+  no_depth: "NO DEPTH",
+  no_odom: "NO ODOM",
+  no_goal: "READY",
+  controlling: "ACTIVE",
+  waiting_cmd: "WAIT CMD",
+};
+
+function rateText(rate, ageMs) {
+  if (rate == null) return "--";
+  return rate.toFixed(1) + " Hz" + (ageMs == null ? "" : " \u00b7 " + ageMs + " ms");
+}
+
+function updateYopo(y) {
+  if (!y) return;
+  els.yopoState.textContent = YOPO_STATE_LABEL[y.level] || y.level || "--";
+  els.yopoState.className = "vins-badge " + (y.level || "off");
+
+  // /so3_control/pos_cmd is published only by the policy node itself, so its
+  // rate tells us whether YOPO is really producing commands.
+  els.yopoNode.textContent = y.yopo_trackable === false
+    ? "未加载"
+    : rateText(y.yopo_rate_hz, y.yopo_age_ms);
+
+  els.yopoOdom.textContent = rateText(y.odom_rate_hz, y.odom_age_ms);
+  els.yopoDepth.textContent = rateText(y.depth_rate_hz, y.depth_age_ms);
+  els.yopoCmd.textContent = rateText(y.cmd_rate_hz, y.cmd_age_ms);
+
+  els.yopoGoal.textContent = Array.isArray(y.goal)
+    ? y.goal.map((v) => v.toFixed(1)).join(", ") +
+      (y.goal_age_ms == null ? "" : " \u00b7 " + Math.round(y.goal_age_ms / 1000) + " s")
+    : "\u672a\u4e0b\u53d1";
+
+  els.yopoVerdict.textContent = y.verdict || "--";
+  els.yopoVerdict.className = "vins-verdict " + (y.level || "none");
 }
 
 // -----------------------------------------------------------------------
@@ -237,15 +361,24 @@ function initActionButtons() {
       .catch(() => alert("Land request failed — check server"));
   });
 
-  els.btnReboot.addEventListener("click", () => {
-    if (!confirm("Reboot the flight controller? The link will drop briefly.")) return;
-    els.btnReboot.disabled = true;
-    fetch("/api/reboot", { method: "POST" })
-      .then((r) => r.json())
-      .then((data) => {
-        if (!data.success) alert("Reboot failed: " + data.message);
-      })
-      .catch(() => alert("Reboot request failed — check server"));
+  // One reboot button per positioning profile.  The profile name is the only
+  // thing sent to the server; parameters and their values are fixed there.
+  els.rebootButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const name = btn.dataset.profile;
+      const title = btn.dataset.title || name;
+      if (!confirm(
+        "重启飞控并切换定位配置？\n\n" + title +
+        "\n\n请确认已落地、已上锁。飞控重启期间链路会断开约 20 秒。"
+      )) return;
+      btn.disabled = true;
+      fetch(`/api/reboot-profile/${name}`, { method: "POST" })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!data.success) alert("切换失败：" + data.message);
+        })
+        .catch(() => alert("切换请求失败 — 请检查页面服务"));
+    });
   });
 
   els.btnVins.addEventListener("click", () => {
@@ -253,13 +386,39 @@ function initActionButtons() {
       "Restart the VINS-Fusion estimator?\n\n" +
       "External vision stops until it re-aligns on the ground."
     )) return;
+    vinsRestartPending = true;
     els.btnVins.disabled = true;
+    els.btnVins.textContent = "⟳ RESTARTING…";
     fetch("/api/vins/restart", { method: "POST" })
       .then((r) => r.json())
       .then((data) => {
         if (!data.success) alert("VINS restart failed: " + data.message);
       })
-      .catch(() => alert("VINS restart request failed — check server"));
+      .catch(() => alert("VINS restart request failed — check server"))
+      .finally(() => {
+        setTimeout(() => {
+          vinsRestartPending = false;
+          els.btnVins.textContent = "⟳ RESTART VINS";
+        }, VINS_SETTLE_MS);
+      });
+  });
+
+  els.yopoButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const action = btn.dataset.yopo;
+      const warning = action === "stop"
+        ? "停止 YOPO 会中断规划输出；飞控会因 cmd_vel 超时转为零速。继续？"
+        : `确认 ${action} YOPO 自主飞行栈？`;
+      if (!confirm(warning)) return;
+      btn.disabled = true;
+      fetch(`/api/yopo/${action}`, { method: "POST" })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!data.success) alert("YOPO 操作失败：" + data.message);
+        })
+        .catch(() => alert("YOPO 请求失败 — 请检查页面服务"))
+        .finally(() => setTimeout(() => { btn.disabled = false; }, 4000));
+    });
   });
 }
 

@@ -54,8 +54,17 @@ class VinsService:
         self._run = runner
 
     def restart(self) -> tuple[bool, str]:
-        """Restart the VINS unit. Returns ``(success, message)``."""
-        argv = ["systemctl", "--user", "restart", self._unit]
+        """Queue a restart of the VINS unit. Returns ``(success, message)``.
+
+        The job is queued with ``--no-block`` on purpose.  Stopping VINS
+        currently needs the unit's whole ``TimeoutStopSec`` (30 s): the
+        launcher leaves ROS/camera ``python3`` processes behind that only exit
+        on the SIGKILL systemd sends when that timeout expires.  Waiting for
+        the restart to finish would outlive any sensible HTTP timeout, so the
+        page confirms the queued request and the operator watches the
+        estimator come back instead.
+        """
+        argv = ["systemctl", "--user", "restart", "--no-block", self._unit]
         try:
             completed = self._run(
                 argv, text=True, capture_output=True, timeout=self._timeout, check=False
@@ -67,5 +76,5 @@ class VinsService:
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout or "").strip()
             return False, (detail or "systemctl restart failed")[:300]
-        _logger.info("restarted %s", self._unit)
-        return True, "restart requested: " + self._unit
+        _logger.info("queued restart of %s", self._unit)
+        return True, "restart queued: " + self._unit
