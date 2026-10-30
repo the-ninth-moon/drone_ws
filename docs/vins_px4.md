@@ -144,7 +144,7 @@ VINS 有两个可用输出：
 
 | 话题 | 内容 | 实测频率 |
 |---|---|---|
-| `/odometry` | 优化后的状态，每处理一帧发一次 | **13 Hz → 18–23 Hz**（改配置后） |
+| `/odometry` | 优化后的状态，每处理一帧发一次 | **13 Hz（单线程）/ 18–23 Hz（多线程）** |
 | `/imu_propagate` | 两次优化之间的 IMU 传播态，位置/姿态/世界速度 | **~200 Hz** |
 | `/camera/camera/infra1/image_rect_raw` | 相机输入 | 30 fps |
 
@@ -162,14 +162,37 @@ VINS 有两个可用输出：
 的两处改动（VINS 侧，不在本仓库）：
 
 ```yaml
-multiple_thread: 1     # 跟踪与优化并行；始终处理最新帧，不再积压
+multiple_thread: 0     # 2026-10-30 从 1 改回 0，见下面的崩溃记录
 max_solver_time: 0.02  # 原 0.04，单帧就超过 33 ms 预算
 ```
 
-效果：`/odometry` 13 → 18–23 Hz；VINS CPU 154% → ~195%；整机 CPU 仍有约 1 个核
-空闲。继续压 `max_solver_time` 收益很小（0.03→0.02 只多 1 Hz），因为瓶颈已转到
-**前端特征跟踪**（约 44 ms/帧）；要再快只能减少 `max_cnt`、增大 `min_dist` 或关
-`flow_back`，都会牺牲精度。
+### ⚠️ `multiple_thread: 1` 在高负载下会崩（2026-10-30）
+
+与 YOPO 同时运行时（6 核里 VINS ~1.2 核 + YOPO ~1.3 核 + 浏览器），单帧求解从
+25 ms 涨到 **42→78→110 ms**（预算 20 ms），左右目时间戳错开 67 ms 开始丢帧，然后
+估计器直接 abort：
+
+```
+F1030 Check failed: size == existing_size
+Tried adding a parameter block with the same double pointer, 0xaaaab1e88120, twice,
+but with different block sizes. Original size was 9 but new size is 7
+*** Check failure stack trace: *** [ros2run]: Aborted
+```
+
+9 是 `SIZE_SPEEDBIAS`、7 是 `SIZE_POSE`，即滑窗/边缘化的参数块状态在超时求解
+之后被复用错乱（VINS-Fusion 的上游缺陷）。
+
+**压测对比（同样负载：VINS + YOPO + 浏览器）**
+
+| `multiple_thread` | 结果 | `/odometry` |
+|---|---|---|
+| `1` | **6 分钟 abort** | 11 Hz |
+| `0` | **18 分钟无异常**（人为停止） | 8–13 Hz |
+
+所以默认改为 `0`。代价比看上去小：PX4 的 EV 源是 `/imu_propagate`（30 Hz），
+定位环路的更新率不变，变的只是优化态的新鲜度。
+
+**结论：VINS 与 YOPO 不要同时跑。** 室外按默认「GPS + YOPO」飞，室内单独飞 VINS。
 
 因此 PX4 的 EV 源改用 `/imu_propagate`、`vision_max_rate_hz: 30`：**实测 PX4
 拿到 ~27 Hz 的 EV**（延迟 ~10 ms），优化器仍以 ~20 Hz 修正它。30 Hz 足够 EKF2，
