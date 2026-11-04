@@ -1,5 +1,9 @@
 # VINS-Fusion 接入 PX4（机载侧）
 
+> **当前状态（2026-11-04）**：VINS 暂缓，只飞室外。飞控已切到 `gps` 预设
+> （`EKF2_EV_CTRL=0`、`EKF2_GPS_CTRL=7`、`EKF2_HGT_REF=1`），VINS 自启动关闭，
+> 即使误启动 PX4 也会忽略外部视觉。要恢复请看文末的预设对照表。
+
 ## 结论
 
 机载侧不需要 MAVROS、`MicroXRCEAgent`、`px4_msgs`，也不需要第二条串口或
@@ -308,7 +312,7 @@ EKF2 是融合滤波器，不是二选一开关：`EKF2_GPS_CTRL` 与 `EKF2_EV_C
 | `3` Vision | 室内为主 | 室外无 VINS → 高度基准缺失 |
 | `2` Range | 定高/降落 | 需要测距仪 |
 
-一套参数两种场景都能飞（**2026-10-30 起本机常驻这一套**）：
+一套参数两种场景都能飞（需要室内外通吃时用这一套）：
 
 ```bash
 python3 tools/vins_px4_params.py --preset hybrid --apply --reboot

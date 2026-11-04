@@ -181,24 +181,43 @@ D435i 只能被一个进程占用：
   （旧版 `start_vins.sh` 无条件自己起相机）。
 
 
-## 定位配置（2026-10-30 起）
+## 定位配置
 
-飞控现在常驻 `hybrid` 预设：`EKF2_GPS_CTRL=7` + `EKF2_EV_CTRL=13` +
-`EKF2_HGT_REF=0`（气压计高度基准）。室外有星时用 GPS，室内有 VINS 时用外部视觉，
-两者都有就融合——**一套参数通吃，飞行前不需要再切配置**。
+### 当前（2026-11-04 起）：只飞室外，纯 GPS
 
-历史上的两个坑（都已修）：
+飞控常驻 `gps` 预设，VINS 完全退出定位链路：
+
+| 参数 | 值 | 含义 |
+|---|---|---|
+| `EKF2_GPS_CTRL` | `7` | GPS 提供水平位置 + 高度 + 三维速度 |
+| `EKF2_EV_CTRL` | **`0`** | 外部视觉完全关闭：**即使 VINS 被启动，PX4 也一律忽略** |
+| `EKF2_HGT_REF` | `1` | 高度基准 = GPS（`@reboot_required`） |
+| `EKF2_BARO_CTRL` | `1` | 气压计仍参与高度融合 |
+| `COM_ARM_WO_GPS` | `1` | 允许无星解锁（但无星时不会有位置估计） |
+
+使用要点：
+
+- **必须先在室外拿到 GPS fix 再解锁**。室内上电时没有位置估计，
+  `global_position_ok=false`、`armable=false`、`relative_altitude_m=0`，这是正常的，
+  不是故障。
+- 上电时的 EKF 高度零点取决于当时有没有星。**室内上电再搬到室外**时，要等 fix
+  建立、`global_position_ok` 变 true 之后再起飞；否则高度基准可能是错的。
+- 起飞前看 `/drone/state`：`global_position_ok=true`、`local_position_ok=true`、
+  `armable=true`，飞行模式显示 `HOLD`（= 定点）。
+
+要再启用室内 VINS 或混合，用页面按钮 `REBOOT · VINS ONLY` / `REBOOT · GPS+VINS`
+（分别对应 `vins`/`hybrid` 预设），细节见 [vins_px4.md](vins_px4.md)。
+
+### 历史：2026-10-30 用 hybrid 时踩过的坑
 
 - **`vins`/`indoor` 预设会把 `EKF2_GPS_CTRL` 设成 0**，即 GPS 在 EKF2 里被彻底关掉。
   这时就算 GPS 搜星正常、指示灯正常，也永远进不了定点模式（GPS 从未参与定位），
   而且「重启飞控」也不会恢复——参数是持久的，重启只是重新读它。这就是 2026-10-30
   户外「GPS 灯闪、进不了 Position」的原因。
-- **`gps` 预设的 `EKF2_HGT_REF=1`** 在无星环境会让高度基准缺失，本地 z 漂到
-  -57 m。改用气压计基准后，只需注意：飞控重启时会把高度零点按当前气压重设，
-  所以**地面静置时 `relative_altitude_m` 应该接近 0**；如果不接近 0，重启飞控即可
-  （本机实测室内场景曾偏到 +2.9 m，重启后回到 0.02 m）。
+- **`EKF2_HGT_REF=1`（GPS 基准）在无星环境会让高度基准缺失**，本地 z 漂到 -57 m。
+  用气压计基准（`hybrid`）可以规避，但气压计自身在室内会漂（见下节）。
 
-### 室内长时间悬停要用 `indoor` 预设
+### 参考：气压计基准在室内会漂（当前不飞室内）
 
 气压计基准（`EKF2_HGT_REF=0`）在室内会漂：2026-10-30 实测，飞控重启把零点归到
 0.02 m 之后**静置 47 分钟**，EKF 本地 z 一路涨到 **5.57 m**（VINS 静止时 z 仍是
@@ -209,11 +228,12 @@ D435i 只能被一个进程占用：
 
 | 场景 | 预设 | 高度来源 |
 |---|---|---|
-| 室外（GPS + YOPO） | `hybrid`（默认） | 气压计 + GPS 高度，会互相纠正，不漂 |
-| 室内长时间悬停（纯 VINS） | `indoor` | VINS 垂直位置（`EKF2_HGT_REF=3`） |
+| 室外（GPS + YOPO）**当前** | `gps` | GPS 高度，无星时不飞 |
+| 室外、想同时保留 VINS | `hybrid` | 气压计 + GPS 高度互相纠正 |
+| 室内长时间悬停（纯 VINS） | `indoor` | VINS 垂直位置（**暂不启用**） |
 
-`indoor` 预设同时把 `EKF2_GPS_CTRL` 关成 0，**飞完记得切回 `hybrid`**（页面上的
-`REBOOT · GPS+VINS`）。
+`indoor` 预设同时把 `EKF2_GPS_CTRL` 关成 0，用完之后一定要切回来（页面上的
+`REBOOT · GPS ONLY`），否则回到室外还是进不了定点。
 
 
 
