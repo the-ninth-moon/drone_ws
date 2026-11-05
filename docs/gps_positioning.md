@@ -151,3 +151,28 @@ journalctl --user -u drone-hardware -b | grep 'PX4:'
 
 "GPS quality degraded"、"Preflight Fail: …"、"EKF2 …" 这些都会出现在这里，
 比指示灯可靠得多。飞完记得先看这段再动参数。
+
+## 选 USB 线：一行命令判断
+
+目标不是"更好的屏蔽线"，而是**让相机跑在 480M（USB2）**——这样 SuperSpeed 差分对
+根本不工作。4 芯的"充电/数据"线就满足，标着 USB 3.0 的反而会跑 5000M、继续干扰。
+
+```bash
+tools/check_camera_usb.sh
+```
+
+它读 `lsusb -t` 里相机自己那一行的速率，并列出**当前链路下可用的深度档位**
+（USB2 和 USB3 支持的档位不同）。
+
+判读：
+
+| 输出 | 结论 |
+|---|---|
+| `==> 480M：USB2，SuperSpeed 未启用` | 这根线可以用，去室外开 YOPO 看星数 |
+| `==> 5000M：USB3 SuperSpeed 正在传输` | 换一根，继续试 |
+
+注意只看相机那几行（`Driver=uvcvideo`），父级 HUB 那行显示的 10000M 是 HUB 自己的速率，
+和相机无关——脚本已经这样处理。
+
+USB2 下如果 `424x240@30` 不在列表里，改用 `480x270@30`（16:9，HFOV 约 88.7°），
+并同步设环境变量 `YOPO_CAMERA_DEPTH_PROFILE=480,270,30`。
