@@ -1,6 +1,7 @@
 """Narrow systemd and process adapter. No shell command strings are used."""
 from __future__ import annotations
 import os
+import re
 import signal
 import subprocess
 import time
@@ -44,6 +45,22 @@ class Runtime:
         safe_lines = max(1, min(int(lines), 500)); task = self.catalog.get(task_id)
         result = self._run(["journalctl", "--user-unit", task.unit, "--no-pager", "-o", "short-iso", "-n", str(safe_lines)], text=True, capture_output=True)
         return result.stdout or result.stderr
+    DSH_URL_RE = re.compile(r"http://[^\s\"'<>]*\?token=[A-Za-z0-9_\-]+")
+    def dsh_web_url(self) -> str:
+        """The DSH web URL dsh last printed, or "" when it is not running.
+
+        dsh generates the login token on every start and offers no way to pin
+        it, so its own stdout is the only source of truth.  Surfacing it here
+        means the phone only has to open this (IP-based) page to get a working
+        link instead of reading a token off the machine's screen.
+        """
+        try:
+            task = self.catalog.get("dsh_web")
+        except ValueError:
+            return ""
+        result = self._run(["journalctl", "--user-unit", task.unit, "--no-pager", "-o", "cat", "-n", "200"], text=True, capture_output=True)
+        matches = self.DSH_URL_RE.findall(result.stdout or "")
+        return matches[-1] if matches else ""
     def force_stop(self, task_id: str, confirmation: str) -> None:
         task = self.catalog.get(task_id)
         if confirmation != f"FORCE STOP {task.id}": raise ValueError("force-stop confirmation did not match")

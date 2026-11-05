@@ -30,6 +30,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/api/overview": self._json(self.runtime.overview()); return
         if parsed.path == "/api/legacy": self._json({"processes": self.runtime.legacy_processes()}); return
+        if parsed.path == "/api/dsh-url": self._json({"url": self.runtime.dsh_web_url()}); return
         if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/logs"):
             try: self._json({"logs": self.runtime.logs(parsed.path.split("/")[3], int(parse_qs(parsed.query).get("lines", ["120"])[0]))})
             except (ValueError, OSError) as exc: self._error(str(exc))

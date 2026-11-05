@@ -13,6 +13,7 @@
       <div class="header-actions"><button id="refresh">刷新状态</button><button id="global-autostart" class="primary">读取中…</button></div>
     </header>
     <p class="notice">此页面只管理本机已登记的服务，监听 <code>0.0.0.0:8090</code>（同一局域网可访问，<b>无登录认证</b>）。启动连接不代表解锁、起飞或取得无人机控制权。</p>
+    <p class="notice" id="dsh-line" hidden>DSH 网页（同一局域网）：<a id="dsh-link" href="#"></a> —— 第一次点开会写入 30 天有效的登录凭证，之后直接访问该地址即可；<b>换热点后 IP 和 token 都会变，重新从这里点。</b></p>
     <section><h2>受管理任务</h2><div id="tasks" class="cards"></div></section>
     <section><h2>遗留后台进程</h2><p class="hint">仅列出属于当前用户、位于 <code>~/drone_ws</code> 且匹配旧启动器特征的进程。普通停止先发送 SIGINT；强制结束会发送 SIGKILL。</p><div id="legacy" class="legacy"></div></section>
     <section><h2>脚本目录</h2><p class="hint">下列入口已登记但不能由网页执行，以避免将飞行测试或任意脚本暴露为 Web 功能。</p><div id="catalog" class="catalog"></div></section>

@@ -77,4 +77,19 @@ class RuntimeTests(unittest.TestCase):
             found = Runtime(self.catalog, self.runner, root).legacy_processes()
         self.assertEqual([item["pid"] for item in found], [42])
 
+    def test_dsh_web_url_comes_from_the_unit_journal(self):
+        # dsh prints the login URL (with a fresh token) on stdout; the manager
+        # page hands that link to the phone.
+        seen = []
+        def runner(args, **kwargs):
+            seen.append(args)
+            if args[0] == "journalctl":
+                return subprocess.CompletedProcess(args, 0, "dsh web: http://10.0.0.5:3080/?token=old\nnoise\ndsh web: http://10.0.0.5:3080/?token=NEW-abc_1\n", "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        runtime = Runtime(self.catalog, runner)
+        self.assertEqual(runtime.dsh_web_url(), "http://10.0.0.5:3080/?token=NEW-abc_1")
+        self.assertIn("drone-dshweb.service", seen[0])
+    def test_dsh_web_url_is_empty_without_a_printed_url(self):
+        self.assertEqual(self.runtime.dsh_web_url(), "")
+
 if __name__ == "__main__": unittest.main()
