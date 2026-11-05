@@ -208,6 +208,9 @@ D435i 只能被一个进程占用：
 要再启用室内 VINS 或混合，用页面按钮 `REBOOT · VINS ONLY` / `REBOOT · GPS+VINS`
 （分别对应 `vins`/`hybrid` 预设），细节见 [vins_px4.md](vins_px4.md)。
 
+「有星但进不了定点」「`takeoff` 报 `COMMAND_DENIED`」按
+[gps_positioning.md](gps_positioning.md) 排查。
+
 ### 历史：2026-10-30 用 hybrid 时踩过的坑
 
 - **`vins`/`indoor` 预设会把 `EKF2_GPS_CTRL` 设成 0**，即 GPS 在 EKF2 里被彻底关掉。

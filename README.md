@@ -72,6 +72,7 @@ docs/                    # 使用说明、架构、运行时、SITL 与 PX4 文�
 ```
 
 详细文档见 [docs/使用说明.md](docs/使用说明.md)、[docs/architecture.md](docs/architecture.md)、[docs/runtime.md](docs/runtime.md) 和 [docs/sitl.md](docs/sitl.md)。
+GPS 定位异常（有星却进不了定点、`COMMAND_DENIED`）见 [docs/gps_positioning.md](docs/gps_positioning.md)。
 新的 V1 网页入口位于 `drone_server`，不要用旧 `drone_web.sh` 进行 V1 联调。
 
 ## VINS-Fusion 外部视觉
