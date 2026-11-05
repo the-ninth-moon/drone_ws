@@ -65,6 +65,14 @@ class MavsdkConnection:
                         f"PX4 did not connect within {self.CONNECT_TIMEOUT_S:.0f}s"
                     )
                 backoff = 1.0
+                # YOPO closes its position loop on /drone/telemetry/odometry.
+                # PX4's default LOCAL_POSITION_NED rate left that feedback at
+                # ~10 Hz, which shows up as stop-and-go motion; ask for 50 Hz so
+                # the bridge can publish a fresh pose at its own 20 Hz.
+                try:
+                    await self.system.telemetry.set_rate_position_velocity_ned(50.0)
+                except Exception as exc:  # noqa: BLE001
+                    self._logger.warning(f"could not raise the NED telemetry rate: {exc}")
                 self._on_connection(True, f"connected to {self.uri}")
                 self._tasks = [
                     asyncio.create_task(self._watch_connection()),

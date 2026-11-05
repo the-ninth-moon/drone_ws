@@ -43,6 +43,8 @@ from drone_web.flight_commands import FlightCommands  # noqa: E402
 from drone_web.reboot_profiles import PROFILES, RebootProfiles  # noqa: E402
 from drone_web.ros_bridge import RosBridge  # noqa: E402
 from drone_web.state_monitor import StateMonitor  # noqa: E402
+
+from std_srvs.srv import Trigger  # noqa: E402
 from drone_web.velocity_control import VelocityControl  # noqa: E402
 from drone_web.vins_monitor import VinsMonitor  # noqa: E402
 from drone_web.vins_service import VinsService, restart_blocked_reason  # noqa: E402
@@ -252,6 +254,19 @@ def create_app(
         if action not in ("start", "stop", "restart"):
             return jsonify({"success": False, "message": "unknown yopo action"}), 404
         ok, message = yopo.action(action)
+        return jsonify({"success": ok, "message": message})
+
+    @app.route("/api/yopo/clear-goal", methods=["POST"])
+    def api_yopo_clear_goal():
+        """Stop following YOPO while leaving the stack running.
+
+        The bridge keeps publishing zero velocity until an operator sends a new
+        goal, so the vehicle holds position instead of running away from the
+        old one.  The service is provided by yopo_px4_bridge itself.
+        """
+        ok, message = bridge.call_service(
+            Trigger, "/yopo_px4_bridge/clear_goal", Trigger.Request(), timeout=3.0
+        )
         return jsonify({"success": ok, "message": message})
 
     @app.route("/api/vins/restart", methods=["POST"])

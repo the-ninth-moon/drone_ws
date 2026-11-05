@@ -408,10 +408,19 @@ function initActionButtons() {
       const action = btn.dataset.yopo;
       const warning = action === "stop"
         ? "停止 YOPO 会中断规划输出；飞控会因 cmd_vel 超时转为零速。继续？"
-        : `确认 ${action} YOPO 自主飞行栈？`;
+        : action === "clear-goal"
+          ? "清除目标点会立刻停用 YOPO 的速度输出，飞行器原地保持（栈继续运行）。继续？"
+          : `确认 ${action} YOPO 自主飞行栈？`;
       if (!confirm(warning)) return;
       btn.disabled = true;
-      fetch(`/api/yopo/${action}`, { method: "POST" })
+      if (action === "clear-goal") fetch("/api/yopo/clear-goal", { method: "POST" })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!data.success) alert("清除目标失败：" + data.message);
+        })
+        .catch(() => alert("清除目标请求失败 — 请检查页面服务"))
+        .finally(() => setTimeout(() => { btn.disabled = false; }, 2000));
+      else fetch(`/api/yopo/${action}`, { method: "POST" })
         .then((r) => r.json())
         .then((data) => {
           if (!data.success) alert("YOPO 操作失败：" + data.message);

@@ -92,7 +92,10 @@ class DronePx4Node(Node):
         self.offboard_srv = self.create_service(SetBool, "/drone/control/offboard", self._offboard_control)
         self.reboot_srv = self.create_service(Trigger, "/drone/control/reboot", self._reboot)
         self.create_timer(0.05, self._publish_state)
-        self.create_timer(0.1, self._publish_telemetry)
+        # 20 Hz, not 10: this odometry is YOPO's position feedback, and a
+        # 10 Hz feedback loop is visible as stop-and-go flight.  The upstream
+        # LOCAL_POSITION_NED rate is raised to match in mavsdk_connection.
+        self.create_timer(0.05, self._publish_telemetry)
         # Optional VIO -> PX4 external vision (same MAVSDK link, no extra port).
         self._vision = VisionBridge(self, self._connection, self._snapshot_copy)
 
