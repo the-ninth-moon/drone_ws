@@ -4,7 +4,7 @@ set -Ee -o pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UNIT_SOURCE="${ROOT_DIR}/drone_manager/systemd"
 UNIT_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
-UNITS=(drone-autostart.target drone-hardware.service drone-v1-hardware.service drone-vins.service drone-yopo.service drone-sitl.service drone-sitl-camera.service drone-v1-sim.service drone-legacy-web.service drone-manager.service)
+UNITS=(drone-autostart.target drone-hardware.service drone-v1-hardware.service drone-vins.service drone-yopo.service drone-sitl.service drone-sitl-camera.service drone-v1-sim.service drone-legacy-web.service drone-dshweb.service drone-manager.service)
 
 usage() {
   cat <<'EOF'
