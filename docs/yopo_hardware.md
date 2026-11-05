@@ -20,6 +20,22 @@ D435i depth (480x270, 16UC1 毫米, 30 fps)
              /drone/cmd_vel ──► drone_px4_node ──► PX4 offboard
 ```
 
+## 清除目标点（网页按钮）
+
+页面的「✕ 清除目标点」调用桥接自己的 `std_srvs/Trigger` 服务
+`/yopo_px4_bridge/clear_goal`：
+
+- 立刻把速度归零并保持位置，**YOPO 栈继续运行**（相机、策略网、桥接都不停）；
+- 内部把目标点闸门关掉（`_goal_seen=false`），并清 `_had_reference`，避免"没有目标"
+  被误判成断流而触发 5 s 自动降落；
+- 再点一次地图发目标，YOPO 立刻恢复输出。
+
+命令行等价：
+
+```bash
+ros2 service call /yopo_px4_bridge/clear_goal std_srvs/srv/Trigger "{}"
+```
+
 ## 控制方式与限速
 
 **YOPO 不发姿态角。** 它输出的是 `quadrotor_msgs/PositionCommand`，字段只有：
@@ -50,8 +66,8 @@ PX4 内部姿态/角速度控制器 → 电机
 
 | 层 | 位置 | 参数 | 值 |
 |---|---|---|---|
-| **规划** | `~/YOPO/YOPO/config/traj_opt.yaml` | `velocity` | 默认 2.0（`YOPO_MAX_VEL` 覆盖） |
-| 桥接 | `yopo_px4_bridge` | `max_speed_m_s` | **1.0**（矢量模，`YOPO_MAX_SPEED` 覆盖） |
+| **规划** | `~/YOPO/YOPO/config/traj_opt.yaml` | `velocity` | 默认 **3.0**（`YOPO_MAX_VEL` 覆盖） |
+| 桥接 | `yopo_px4_bridge` | `max_speed_m_s` | **2.0**（矢量模，`YOPO_MAX_SPEED` 覆盖） |
 | 飞控节点 | `hardware.yaml` | `max_speed_m_s` | **5.0**（每轴 + 矢量模，所有客户端的公共上限） |
 | 桥接 | `yopo_px4_bridge` | `max_yaw_rate_rad_s` | 1.5（`YOPO_MAX_YAW_RATE`） |
 | 飞控节点 | `hardware.yaml` | `max_yaw_rate_rad_s` | **1.5**（手动飞行用，与 SITL 一致） |
