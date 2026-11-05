@@ -85,7 +85,11 @@ echo "Starting PX4 SITL (instance ${PX4_INSTANCE}, ROS domain ${ROS_DOMAIN_ID})"
   # spin motors without producing stable thrust.  The base SITL must resolve
   # x500 from PX4's own model directory only.
   MODEL_PATH="${PX4_MODEL_PATH:-${PX4_GZ_MODELS}}"
-  export GZ_SIM_RESOURCE_PATH="${MODEL_PATH}:${PX4_GZ_WORLDS}"
+  RESOURCE_PATH="${MODEL_PATH}"
+  if [[ -n "${GZ_EXTRA_RESOURCE_PATH:-}" ]]; then
+    RESOURCE_PATH="${RESOURCE_PATH}:${GZ_EXTRA_RESOURCE_PATH}"
+  fi
+  export GZ_SIM_RESOURCE_PATH="${RESOURCE_PATH}:${PX4_GZ_WORLDS}"
   export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
   export PX4_SIM_MODEL
   # PX4 starts the Gazebo GUI when HEADLESS is unset.  The old external

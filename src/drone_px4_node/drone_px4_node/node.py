@@ -50,6 +50,10 @@ class DronePx4Node(Node):
     def __init__(self) -> None:
         super().__init__("drone_px4_node")
         self.declare_parameter("connection_uri", "udpin://0.0.0.0:14540")
+        # gRPC port of *this* node's mavsdk_server.  Two flight cores can run on
+        # the same machine (real aircraft over serial + SITL over UDP); they must
+        # not share the default 50051 or one silently reads the other's state.
+        self.declare_parameter("mavsdk_server_port", 50051)
         self.declare_parameter("command_timeout_s", 0.3)
         self.declare_parameter("max_speed_m_s", 3.0)
         self.declare_parameter("max_yaw_rate_rad_s", 1.5)
@@ -76,7 +80,12 @@ class DronePx4Node(Node):
         self._lock = threading.Lock()
         self._snapshot = Snapshot()
         self._commands = CommandStore(timeout, max_speed, max_yaw)
-        self._connection = MavsdkConnection(uri, self._on_telemetry, self._on_connection)
+        self._connection = MavsdkConnection(
+            uri,
+            self._on_telemetry,
+            self._on_connection,
+            server_port=int(self.get_parameter("mavsdk_server_port").value),
+        )
         self._offboard = None
         self._shutting_down = False
 

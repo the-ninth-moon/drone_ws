@@ -3,9 +3,13 @@ set -Ee -o pipefail
 # PX4 SITL + 深度相机 + drone_px4_node 一键启动脚本
 #
 # 相比 run_sim.sh 增加了：
-# - gz_x500_depth 模型（集成 320×240 RGB + Depth 相机）
+# - gz_x500_depth 模型（RGB + Depth 相机，默认按 D435i 的 480x270／88.7° 生成）
 # - gz_camera_bridge 将 Gazebo 相机桥接到 ROS2 话题
 # - /camera/gazebo/color 和 /camera/gazebo/depth
+#
+# 相机参数要和实机一致，否则 YOPO 在仿真里调出来的速度/增益拿到 D435i 上
+# 会变味：实机默认 480x270@30（USB2 下唯一的低带宽 16:9 模式），
+# HFOV 88.7°/VFOV 57.6°，也就是 16:9 下的接近满视场。用 CAM_* 覆盖。
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PX4_ROOT="${PX4_ROOT:-/home/nvidia/PX4}"
@@ -22,6 +26,19 @@ CAMERA_MODEL_PATH="${PX4_MODEL_PATH:-${PX4_AUTOPILOT_DIR}/Tools/simulation/gz/mo
 CAMERA_MODEL_NAME="x500_depth_${PX4_INSTANCE}"
 CAMERA_MODEL_OVERLAY="${LOG_DIR}/camera_models"
 CAMERA_X500_SDF="${CAMERA_MODEL_OVERLAY}/x500/model.sdf"
+CAMERA_DEPTH_SDF="${CAMERA_MODEL_OVERLAY}/x500_depth/model.sdf"
+# Depth-camera profile.  Keep in sync with the hardware launcher
+# (start_yopo_hardware.sh): 480x270@30, HFOV 88.7 deg.
+CAM_WIDTH="${CAM_WIDTH:-480}"
+CAM_HEIGHT="${CAM_HEIGHT:-270}"
+CAM_FPS="${CAM_FPS:-30}"
+CAM_HFOV_DEG="${CAM_HFOV_DEG:-88.7}"
+CAM_HFOV_RAD="$(awk -v d="${CAM_HFOV_DEG}" 'BEGIN{printf "%.6f", d*3.141592653589793/180}')"
+# The YOPO stack only consumes depth.  On this Jetson Gazebo falls back to
+# Mesa's software EGL (no libEGL_nvidia), so every extra rendered sensor costs
+# real time factor: dropping the unused RGB camera is what keeps SITL close to
+# real time.  CAM_COLOR=1 restores it.
+CAM_COLOR="${CAM_COLOR:-0}"
 mkdir -p "${LOG_DIR}"
 export ROS_LOG_DIR="${ROS_LOG_DIR:-${LOG_DIR}/ros}"
 mkdir -p "${ROS_LOG_DIR}"
@@ -73,6 +90,34 @@ for asset_dir in materials meshes thumbnails; do
     "${CAMERA_MODEL_OVERLAY}/x500/${asset_dir}"
 done
 
+# The stock x500_depth renders 320x240 at HFOV 73 deg.  Real D435i depth is
+# 480x270 at 88.7 deg, and YOPO's whole obstacle representation depends on
+# that field of view, so render the sim at the same profile instead of
+# calibrating it away in the bridge.  Same overlay trick: never edit PX4.
+mkdir -p "$(dirname "${CAMERA_DEPTH_SDF}")"
+sed -e "s#<width>320</width>#<width>${CAM_WIDTH}</width>#g" \
+    -e "s#<height>240</height>#<height>${CAM_HEIGHT}</height>#g" \
+    -e "s#<horizontal_fov>1.274</horizontal_fov>#<horizontal_fov>${CAM_HFOV_RAD}</horizontal_fov>#g" \
+    -e "s#<update_rate>30</update_rate>#<update_rate>${CAM_FPS}</update_rate>#g" \
+  "${CAMERA_MODEL_PATH}/x500_depth/model.sdf" >"${CAMERA_DEPTH_SDF}"
+cp "${CAMERA_MODEL_PATH}/x500_depth/model.config" "$(dirname "${CAMERA_DEPTH_SDF}")/model.config"
+if [[ "${CAM_COLOR}" != "1" ]]; then
+  python3 - "${CAMERA_DEPTH_SDF}" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+with open(path) as handle:
+    text = handle.read()
+stripped = re.sub(r"\n\s*<sensor name=\"IMX214\".*?</sensor>", "", text, flags=re.S)
+if stripped == text:
+    raise SystemExit("colour sensor block not found; refusing to guess")
+with open(path, "w") as handle:
+    handle.write(stripped)
+PY
+fi
+echo "sim depth camera: ${CAM_WIDTH}x${CAM_HEIGHT}@${CAM_FPS} HFOV ${CAM_HFOV_DEG} deg (colour: ${CAM_COLOR})"
+
 # PX4 uses a local instance socket to prevent duplicate SITL instances.  A
 # forced/aborted launch can leave that socket behind even though no PX4
 # process owns it; remove only that provably stale case.
@@ -111,7 +156,14 @@ echo "Starting PX4 SITL + depth camera (instance ${PX4_INSTANCE})"
   source "${PX4_BUILD_DIR}/rootfs/gz_env.sh"
   # Keep the camera model deterministic.  The external PX4-gazebo-models tree
   # may contain another x500_depth definition and must not override this one.
-  export GZ_SIM_RESOURCE_PATH="${CAMERA_MODEL_OVERLAY}:${CAMERA_MODEL_PATH}:${PX4_GZ_WORLDS}"
+  # GZ_EXTRA_RESOURCE_PATH lets a workspace add its own worlds (e.g. the YOPO
+  # obstacle course); it was previously exported but never consumed, so those
+  # worlds silently fell back to `default`.
+  RESOURCE_PATH="${CAMERA_MODEL_OVERLAY}:${CAMERA_MODEL_PATH}"
+  if [[ -n "${GZ_EXTRA_RESOURCE_PATH:-}" ]]; then
+    RESOURCE_PATH="${RESOURCE_PATH}:${GZ_EXTRA_RESOURCE_PATH}"
+  fi
+  export GZ_SIM_RESOURCE_PATH="${RESOURCE_PATH}:${PX4_GZ_WORLDS}"
   export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
   export PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500_depth}"
   cd "${PX4_AUTOPILOT_DIR}"
@@ -179,8 +231,8 @@ fi
 echo ""
 echo "============================================"
 echo "  Camera topics:"
-echo "  /camera/gazebo/color  (320x240 RGB)"
-echo "  /camera/gazebo/depth  (320x240 Depth)"
+echo "  /camera/gazebo/color  (${CAM_WIDTH}x${CAM_HEIGHT} RGB)"
+echo "  /camera/gazebo/depth  (${CAM_WIDTH}x${CAM_HEIGHT} Depth, HFOV ${CAM_HFOV_DEG} deg)"
 echo ""
 echo "  Control:  ./drone_control.sh"
 echo "  Web:      ./drone_web.sh"
