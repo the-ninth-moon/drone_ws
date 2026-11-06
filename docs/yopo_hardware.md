@@ -112,13 +112,32 @@ if np.linalg.norm(pos - self.goal) < 5 and not self.arrive:
 
 - `yopo_hardware_main.py` 在导入后替换 `YopoNet.callback_odometry`，把到达半径
   改成 `YOPO_ARRIVE_RADIUS_M`（默认 **0.6 m**）；
-- 桥接做目标点监督：距目标 **1.0 m** 内判定到达，输出零速度并沉默（`goal reached`）；
-- 最后 **3 m** 把速度上限收到 **0.6 m/s**（`approach_radius_m` / `approach_speed_m_s`），
+- 桥接做目标点监督：距目标 **2.0 m** 内判定到达，输出零速度并沉默（`goal reached`）；
+- 最后 **4 m** 把速度上限收到 **0.5 m/s**（`approach_radius_m` / `approach_speed_m_s`），
   否则 2 m/s 掠过目标点时最近只能到 2 m 左右。
 
 > 没有监督时，YOPO 飞过目标点后仍在朝"身后的目标"规划，会**绕着目标点转圈**
 > （SITL 实测：9 m 的目标飞了 30 m 路径，最后仍在 8 m 外）。这是局部策略的
 > 固有性质，不是 bug。
+
+### 直接点新目标 vs 先清除再点
+
+实飞发现：**第一个目标还没结束时直接点第二个点，动作明显差于"先清目标再点"**。
+原因是两处状态残留（已修）：
+
+1. **YOPO 侧**：`callback_set_goal()` 只改 `self.goal`，`ctrl_time` 和上一条轨迹的
+   `optimal_poly_*` 仍指向旧目标，控制 tick 会继续把**旧轨迹的尾巴**按 50 Hz 发出去，
+   直到下一帧深度图才替换——这段时间桥接把它当真，动作就是"往老方向走"。
+   清除目标之所以"看起来正常"，只是因为桥接停止转发深度，把同一份状态冻住了。
+   → 现在 `yopo_hardware_main.py` 替换 `callback_set_goal`：`ctrl_time=None`、
+   `desire_init=False`，**在下一帧深度图重算轨迹之前不发任何东西**。
+2. **桥接侧**：`_on_goal` 之前会立刻用"当前这条 PositionCommand"发一帧，而那可能正是
+   旧目标轨迹的尾部或 EMPTY 到达标记。→ 现在改成丢弃 `_cmd`、复位整形滤波器，
+   等 YOPO 下一帧 READY 再开始输出（实测中断约 45 ms）。
+
+对照工具：[tools/yopo_retarget_check.py](yopo_retarget_check.py) —— 连续两段：
+先飞一个目标，再垂直方向给新目标，分别测"直接点"和"清除后再点"的前 3 s 方向偏差
+与 10 s 位移。
 
 ## 控制方式与限速
 
