@@ -14,7 +14,10 @@ record, land — and prints the metrics that matter when tuning speed:
 
 Example (SITL, domain 42)::
 
-    ROS_DOMAIN_ID=42 python3 tools/yopo_tune.py --alt 2 --goal 8,0 --duration 25
+    cd ~/drone_ws && ./tools/yopo_tune.sh --alt 2 --goal 0,9 --relative --duration 30
+
+Run it through ``tools/yopo_tune.sh``: ``quadrotor_msgs`` lives in the YOPO
+Controller workspace, so a bare ``source install/setup.bash`` is not enough.
 
 The goal is sent through ``/move_base_simple/goal`` exactly like the web page
 does, so the bridge's goal gate and automatic Offboard hand-over are exercised
@@ -35,14 +38,32 @@ from dataclasses import dataclass, field
 import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav_msgs.msg import Odometry
-from quadrotor_msgs.msg import PositionCommand
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Bool
 from std_srvs.srv import SetBool, Trigger
 
-from drone_interfaces.msg import VehicleState
-from drone_interfaces.srv import Takeoff
+try:
+    from quadrotor_msgs.msg import PositionCommand
+except ImportError as exc:  # pragma: no cover - environment problem, not logic
+    raise SystemExit(
+        "quadrotor_msgs is missing: it comes from the YOPO workspace, not from "
+        "drone_ws/install.\n"
+        "  source /opt/ros/humble/setup.bash\n"
+        "  source ~/YOPO/Controller/install/setup.bash\n"
+        "  source ~/drone_ws/install/setup.bash\n"
+        "or just use ./tools/yopo_tune.sh (same arguments).\n"
+        f"({exc})"
+    )
+
+try:
+    from drone_interfaces.msg import VehicleState
+    from drone_interfaces.srv import Takeoff
+except ImportError as exc:  # pragma: no cover
+    raise SystemExit(
+        "drone_interfaces is missing: source ~/drone_ws/install/setup.bash "
+        f"first (or use ./tools/yopo_tune.sh). ({exc})"
+    )
 
 
 @dataclass

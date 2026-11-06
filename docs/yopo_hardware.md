@@ -214,10 +214,15 @@ HEADLESS=1 PX4_GZ_WORLD=yopo_obstacles \
 cd ~/yopo_px4_ws && ./scripts/start_yopo_stack.sh
 
 # 终端 3：一次完整用例（起飞 → 给目标 → 记录 → 指标 → 降落）
-cd ~/drone_ws && source install/setup.bash
-export ROS_DOMAIN_ID=42
-python3 tools/yopo_tune.py --alt 2 --goal 0,9 --relative --duration 30 --csv /tmp/trace.csv
+cd ~/drone_ws && ./tools/yopo_tune.sh --alt 2 --goal 0,9 --relative --duration 30 --csv /tmp/trace.csv
 ```
+
+> 终端 3 一定要用 `tools/yopo_tune.sh`：`quadrotor_msgs`（YOPO 的
+> `PositionCommand`）来自 `~/YOPO/Controller/install`，**不在**
+> `drone_ws/install` 里。直接 `source install/setup.bash && python3
+> tools/yopo_tune.py` 会报 `ModuleNotFoundError: No module named
+> 'quadrotor_msgs'`。包装脚本依次 source `/opt/ros/humble`、YOPO Controller、
+> drone_ws 三个环境再执行，`ROS_DOMAIN_ID` 默认 42（`YOPO_DIR` 可覆盖）。
 
 `tools/yopo_tune.py` 打印的指标（用来判断"卡不卡"和"准不准"）：
 
