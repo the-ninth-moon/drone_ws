@@ -3,9 +3,9 @@ drone_px4_node:
     connection_uri: "serial:///dev/ttyACM0:921600"
     command_timeout_s: 0.3
     # Node-wide ceiling for every /drone/cmd_vel client (WASD, V1 virtual
-    # joystick, YOPO).  YOPO gets its own, much lower, cap in
-    # yopo_px4_bridge (max_speed_m_s=1.0), so the autonomy limit does not
-    # throttle manual flight.
+    # joystick, YOPO).  YOPO has its own, much lower, cap in
+    # yopo_px4_bridge (max_speed_m_s=2.0, YOPO_MAX_SPEED) plus a 0.5 m/s
+    # approach taper, so the autonomy limit does not throttle manual flight.
     max_speed_m_s: 5.0
     # Manual flight yaw rate (matches sitl.yaml).  YOPO can be capped lower
     # through yopo_px4_bridge's max_yaw_rate_rad_s without affecting this.
