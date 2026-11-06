@@ -16,6 +16,7 @@ PX4_ROOT="${PX4_ROOT:-/home/nvidia/PX4}"
 PX4_INSTANCE="${PX4_INSTANCE:-0}"
 CONNECTION_URI="${CONNECTION_URI:-udpin://0.0.0.0:14540}"
 LOG_DIR="${LOG_DIR:-/tmp/drone_px4}"
+HEADLESS="${HEADLESS:-0}"
 PX4_MODEL_PATH="${PX4_MODEL_PATH:-}"
 PX4_AUTOPILOT_DIR="${PX4_ROOT}/PX4-Autopilot"
 PX4_BUILD_DIR="${PX4_AUTOPILOT_DIR}/build/px4_sitl_default"
@@ -141,6 +142,16 @@ cleanup() {
   wait "${NODE_PID:-}" 2>/dev/null
   wait "${BRIDGE_PID:-}" 2>/dev/null
   wait "${PX4_PID:-}" 2>/dev/null
+  [[ -n "${GZ_GUI_PID:-}" ]] && kill "${GZ_GUI_PID}" 2>/dev/null
+  [[ -n "${GZ_PID:-}" ]] && kill "${GZ_PID}" 2>/dev/null
+  # Gazebo is a *grandchild*: PX4 starts it, so killing PX4 orphans it.  A
+  # leftover world makes the next launch reuse it silently (PX4 logs "gazebo
+  # already running world") and never opens a new window -- which looks like
+  # "the script does not start Gazebo at all".
+  if [[ "${PX4_INSTANCE}" == "0" ]]; then
+    pkill -f "gz sim -g" 2>/dev/null
+    pkill -f "gz sim .*${PX4_GZ_WORLD:-default}\.sdf" 2>/dev/null
+  fi
   if [[ -S "${PX4_SOCKET}" ]] && command -v fuser >/dev/null 2>&1 \
       && ! fuser "${PX4_SOCKET}" >/dev/null 2>&1; then
     rm -f "${PX4_SOCKET}"
@@ -149,26 +160,87 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "Starting PX4 SITL + depth camera (instance ${PX4_INSTANCE})"
-(
-  export GZ_IP=127.0.0.1
-  # gz_env.sh appends to this variable and is sourced with nounset enabled.
-  export GZ_SIM_RESOURCE_PATH="${GZ_SIM_RESOURCE_PATH:-}"
-  source "${PX4_BUILD_DIR}/rootfs/gz_env.sh"
-  # Keep the camera model deterministic.  The external PX4-gazebo-models tree
-  # may contain another x500_depth definition and must not override this one.
-  # GZ_EXTRA_RESOURCE_PATH lets a workspace add its own worlds (e.g. the YOPO
-  # obstacle course); it was previously exported but never consumed, so those
-  # worlds silently fell back to `default`.
-  RESOURCE_PATH="${CAMERA_MODEL_OVERLAY}:${CAMERA_MODEL_PATH}"
-  if [[ -n "${GZ_EXTRA_RESOURCE_PATH:-}" ]]; then
-    RESOURCE_PATH="${RESOURCE_PATH}:${GZ_EXTRA_RESOURCE_PATH}"
+# PX4 starts `gz sim -g` (the window) only when HEADLESS is unset, and it
+# silently reuses a world that is already running -- no server, no window.
+# Both behaviours are invisible until you wonder why nothing appears.
+if [[ "${HEADLESS}" == "1" ]]; then
+  export HEADLESS=1
+  gui_state="disabled (HEADLESS=1)"
+else
+  unset HEADLESS
+  gui_state="enabled"
+fi
+running_world="$(GZ_IP=127.0.0.1 gz topic -l 2>/dev/null \
+  | grep -m1 -e "/world/.*/clock" | sed -e 's#/world/##' -e 's#/clock##' || true)"
+if [[ -n "${running_world}" ]]; then
+  echo "[run_sim_camera] WARNING: a Gazebo world is already running (${running_world})." >&2
+  echo "[run_sim_camera]   PX4 will reuse it and will NOT start Gazebo or its window." >&2
+  echo "[run_sim_camera]   Stop it first:  ./stop_sim.sh   (or pkill -f 'gz sim')" >&2
+fi
+echo "Gazebo window: ${gui_state}"
+# Gazebo resource path.  gz_env.sh appends to GZ_SIM_RESOURCE_PATH and runs
+# under nounset, so initialise it first.  Exported at this level because the
+# server is started here (not by PX4, see below).
+export GZ_IP=127.0.0.1
+export GZ_SIM_RESOURCE_PATH="${GZ_SIM_RESOURCE_PATH:-}"
+source "${PX4_BUILD_DIR}/rootfs/gz_env.sh"
+# Keep the camera model deterministic.  The external PX4-gazebo-models tree may
+# contain another x500_depth definition and must not override this one.
+# GZ_EXTRA_RESOURCE_PATH lets a workspace add its own worlds (e.g. the YOPO
+# obstacle course); it was previously exported but never consumed, so those
+# worlds silently fell back to `default`.
+RESOURCE_PATH="${CAMERA_MODEL_OVERLAY}:${CAMERA_MODEL_PATH}"
+if [[ -n "${GZ_EXTRA_RESOURCE_PATH:-}" ]]; then
+  RESOURCE_PATH="${RESOURCE_PATH}:${GZ_EXTRA_RESOURCE_PATH}"
+fi
+export GZ_SIM_RESOURCE_PATH="${RESOURCE_PATH}:${PX4_GZ_WORLDS}"
+export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
+export PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500_depth}"
+WORLD_FILE="${PX4_GZ_WORLDS}/${PX4_GZ_WORLD}.sdf"
+
+# Start Gazebo here instead of letting PX4 do it.  PX4 fires the create-model
+# service the instant it spawns `gz sim -s`; on this Jetson (software EGL) the
+# server needs 10-20 s to expose that service, so PX4 gave up with
+# "gz_bridge: Service call timed out / Task start failed" and exited.  Starting
+# the server first and waiting for /world/<name>/create makes it deterministic:
+# PX4 then simply attaches to the running world.
+GZ_PID=""
+GZ_GUI_PID=""
+if [[ -z "${running_world}" ]]; then
+  echo "Starting Gazebo server: ${WORLD_FILE}"
+  gz sim -r -s "${WORLD_FILE}" >"${LOG_DIR}/gz_server.log" 2>&1 &
+  GZ_PID=$!
+  printf 'Waiting for the Gazebo world '
+  world_ready=0
+  for _ in $(seq 1 60); do
+    if ! kill -0 "${GZ_PID}" 2>/dev/null; then
+      echo
+      echo "Gazebo server exited; see ${LOG_DIR}/gz_server.log" >&2
+      exit 2
+    fi
+    if gz service -l 2>/dev/null | grep -q "/world/${PX4_GZ_WORLD}/create"; then
+      world_ready=1
+      break
+    fi
+    printf '.'
+    sleep 1
+  done
+  printf '\n'
+  if [[ ${world_ready} -ne 1 ]]; then
+    echo "Gazebo world did not come up; see ${LOG_DIR}/gz_server.log" >&2
+    exit 2
   fi
-  export GZ_SIM_RESOURCE_PATH="${RESOURCE_PATH}:${PX4_GZ_WORLDS}"
-  export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
-  export PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500_depth}"
-  cd "${PX4_AUTOPILOT_DIR}"
-  exec "${PX4_BIN}" -i "${PX4_INSTANCE}" -d -w "${PX4_BUILD_DIR}"
-) \
+  echo "Gazebo world ready"
+fi
+if [[ "${gui_state}" == "enabled" ]]; then
+  echo "Starting Gazebo GUI"
+  gz sim -g >"${LOG_DIR}/gz_gui.log" 2>&1 &
+  GZ_GUI_PID=$!
+fi
+
+echo "Starting PX4 SITL"
+cd "${PX4_AUTOPILOT_DIR}"
+"${PX4_BIN}" -i "${PX4_INSTANCE}" -d -w "${PX4_BUILD_DIR}" \
   > >(sed -u -e 's/\r/\n/g' -e '/pxh>/d' >>"${LOG_DIR}/px4_camera.log") 2>&1 &
 PX4_PID=$!
 

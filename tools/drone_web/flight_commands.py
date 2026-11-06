@@ -136,16 +136,23 @@ class FlightCommands:
         ):
             return False, "takeoff timed out waiting for in_air"
 
-        # Wait until the vehicle has actually climbed away from the ground so
-        # that switching to Offboard does not leave the motors spinning at
-        # zero velocity on the pad.
-        climb = max(0.5, min(altitude_m * 0.5, altitude_m - 0.2))
+        # Wait for the *requested* altitude, not half of it: switching to
+        # Offboard freezes the climb (the zero-velocity setpoint is an altitude
+        # hold), so taking over at 50 % left the aircraft hovering at half the
+        # height the operator asked for (2 m request -> 0.6-1.0 m in SITL).
+        climb = max(0.5, altitude_m - 0.3)
         if not self._bridge.wait_state(
             lambda s: s.relative_altitude_m >= climb,
             f"altitude >= {climb:.1f} m",
-            timeout=40.0,
+            timeout=45.0,
         ):
-            return False, f"climb timeout before reaching {climb:.1f} m"
+            # Not fatal: it is airborne and climbing; taking over a bit low is
+            # better than aborting a healthy takeoff.
+            _logger.warning(
+                "climb target %.1f m not reached (%.1f m); taking over anyway",
+                climb,
+                self._bridge.get_state().relative_altitude_m,
+            )
 
         ok, msg = self.set_offboard(True)
         if not ok:

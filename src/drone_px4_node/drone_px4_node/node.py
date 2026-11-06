@@ -135,9 +135,11 @@ class DronePx4Node(Node):
         if name == "status_text":
             self.get_logger().info(f"PX4: {value.text}")
             return
+        disarm = False
         with self._lock:
             if name == "armed":
                 self._snapshot.armed = bool(value)
+                disarm = not bool(value)
             elif name == "in_air":
                 self._snapshot.in_air = bool(value)
                 self._snapshot.landed = not bool(value)
@@ -155,6 +157,34 @@ class DronePx4Node(Node):
                 self._snapshot.imu = value
             elif hasattr(self._snapshot, name):
                 setattr(self._snapshot, name, value)
+        if disarm:
+            self._release_offboard_after_landing()
+
+    def _release_offboard_after_landing(self) -> None:
+        """Stop the offboard stream once the vehicle is disarmed.
+
+        A still-running stream keeps PX4 in OFFBOARD after a landing (the mode
+        follows the incoming setpoints), and PX4 then refuses to arm:
+        ``arm failed: COMMAND_DENIED``.  Releasing the stream puts the vehicle
+        back into HOLD so the next takeoff works.
+
+        Called from the MAVSDK event loop thread, so it must not block: the
+        stop coroutine is scheduled and observed through a done-callback.
+        """
+        if self._shutting_down or self._offboard is None or not self._offboard.active:
+            return
+        self.get_logger().info("disarmed on the ground: releasing offboard")
+        future = self._connection.submit(self._offboard.stop())
+        if future is None:
+            return
+
+        def _done(fut) -> None:
+            try:
+                fut.result()
+            except Exception as exc:  # noqa: BLE001
+                self.get_logger().warning(f"could not release offboard: {exc}")
+
+        future.add_done_callback(_done)
 
     def _get_yaw(self) -> float:
         with self._lock:
