@@ -14,7 +14,7 @@
 ## P2 — systemd 自动启动（完成，待部署激活）
 
 - 添加所有 user unit 与 `drone-autostart.target`。
-- 实机飞控与 V1 Hub bridge 被选为默认开机任务；SITL 永远不能设为开机启动。
+- 实机飞控与 v2.1 Hub bridge 被选为默认开机任务；SITL 永远不能设为开机启动。
 - `scripts/install` 会安装 unit、启用 Manager 与自动启动选择，但不会立刻启动飞控。未登录前开机运行还需要 user lingering。
 
 ## P3 — 本地 API（完成）

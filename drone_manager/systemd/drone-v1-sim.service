@@ -1,5 +1,5 @@
 [Unit]
-Description=PX4 SITL UDP Control Protocol V1 Hub bridge
+Description=PX4 SITL UDP Control Protocol v2.1 Hub bridge
 After=network-online.target
 Wants=network-online.target
 PartOf=drone-autostart.target

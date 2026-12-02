@@ -1,5 +1,5 @@
 [Unit]
-Description=Drone hardware UDP Control Protocol V1 Hub bridge
+Description=Drone hardware UDP Control Protocol v2.1 Hub bridge
 After=network-online.target drone-hardware.service
 Wants=network-online.target
 PartOf=drone-autostart.target

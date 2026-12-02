@@ -66,8 +66,6 @@ class UdpTransport:
 
         Returns the raw payload bytes or ``None`` if nothing is available.
         """
-        # Keep one local reference: ``close`` may run on the ROS shutdown
-        # path while the receive thread is between select() and recvfrom().
         sock = self._sock
         if sock is None:
             return None

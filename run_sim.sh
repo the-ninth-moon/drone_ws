@@ -10,7 +10,7 @@ LOG_DIR="${LOG_DIR:-/tmp/drone_px4}"
 PX4_MODEL_PATH="${PX4_MODEL_PATH:-}"
 PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500}"
 # Keep local SITL separate from a real vehicle's ROS graph on this computer.
-# The V1 agent launcher uses the same default.
+# The v2.1 agent launcher uses the same default.
 SITL_ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID:-42}"
 PX4_AUTOPILOT_DIR="${PX4_ROOT}/PX4-Autopilot"
 PX4_BUILD_DIR="${PX4_AUTOPILOT_DIR}/build/px4_sitl_default"

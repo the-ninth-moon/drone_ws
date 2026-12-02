@@ -1,35 +1,18 @@
 #!/usr/bin/env bash
-# Start the UDP Control Protocol V1 agent that connects this vehicle to a Hub.
-#
-# This is the same agent for PX4 SITL and hardware.  The ROS/PX4 stack must
-# already be running before this script is started.
 set -Ee -o pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-# ----- Connection settings: normally, only change these two values. -----
-# For local SITL + Hub on this computer, keep 127.0.0.1 and 8081.
-# For hardware or another LAN computer, set this to the Hub computer's LAN IP.
-V1_HUB_HOST="${V1_HUB_HOST:-172.22.75.144}"
-V1_HUB_PORT="${V1_HUB_PORT:-8081}"
-
-# ROS domain 42 is reserved by default for local SITL.  For hardware, set
-# this to the domain used by its already-running PX4/ROS stack (often 0).
-V1_ROS_DOMAIN_ID="${V1_ROS_DOMAIN_ID:-42}"
-
-# This config contains vehicle limits and capabilities, not the active Hub
-# address: --hub-host/--hub-port above always take precedence.
-V1_AGENT_CONFIG="${V1_AGENT_CONFIG:-${ROOT_DIR}/tools/drone_client/config.v1.sitl.yaml}"
-
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-${V1_ROS_DOMAIN_ID:-42}}"
 export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
-export ROS_DOMAIN_ID="${V1_ROS_DOMAIN_ID}"
 source /opt/ros/humble/setup.bash
 source "${ROOT_DIR}/install/setup.bash"
 set -u
-export PYTHONPATH="${ROOT_DIR}/tools:${PYTHONPATH:-}"
 
-exec python3 -m drone_client \
-  --config "${V1_AGENT_CONFIG}" \
-  --hub-host "${V1_HUB_HOST}" \
-  --hub-port "${V1_HUB_PORT}" \
-  "$@"
+args=(--config "${AGENT_CONFIG:-${ROOT_DIR}/tools/drone_client/config.sitl.yaml}")
+hub_host="${HUB_HOST:-${V1_HUB_HOST:-}}"
+hub_port="${HUB_PORT:-${V1_HUB_PORT:-}}"
+[[ -z "$hub_host" ]] || args+=(--hub-host "$hub_host")
+[[ -z "$hub_port" ]] || args+=(--hub-port "$hub_port")
+[[ -z "${LOCAL_PORT:-}" ]] || args+=(--local-port "$LOCAL_PORT")
+export PYTHONPATH="${ROOT_DIR}/tools:${PYTHONPATH:-}"
+exec python3 -m drone_client "${args[@]}" "$@"

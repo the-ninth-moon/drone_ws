@@ -13,3 +13,4 @@ bool home_position_ok
 string flight_mode
 string status
 float32 relative_altitude_m
+string flight_phase

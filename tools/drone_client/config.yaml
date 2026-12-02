@@ -1,28 +1,41 @@
 drone_client:
   drone_id: "px4-drone-01"
-  # The configured Hub is the only accepted UDP control source. A phone app
-  # may host it, but the protocol does not assign the phone a special role.
-  hub_host: "192.168.1.109"
+  hub_host: "172.22.75.144"
   hub_port: 8081
-  local_port: 0
-  hello_interval_s: 1.0
-  telemetry_rate_hz: 10.0
-  state_rate_hz: 5.0
-  battery_rate_hz: 1.0
-  max_forward_m_s: 3.0
-  max_right_m_s: 3.0
-  max_up_m_s: 1.0
-  max_yaw_rate_rad_s: 1.5
-  takeoff_min_relative_altitude_m: 0.5
-  takeoff_max_relative_altitude_m: 20.0
-  ssh_port: 22
+  local_port: 8090
+  vehicle:
+    model: "PX4"
+    firmware: "px4-1.14"
+  rates:
+    hello_hz: 1.0
+    state_hz: 10.0
+  timing:
+    window_ms: 300
+    window_period_ms: 100
+    lease_ttl_ms: 3000
   capabilities:
-    - arm
-    - disarm
-    - takeoff
-    - land
-    - reboot
-    - velocity_control_start
-    - velocity_control_stop
-    - velocity_body
-    - goto
+    arm: {}
+    disarm: {}
+    takeoff:
+      relative_altitude_m:
+        min: 0.5
+        max: 20.0
+      timeout_ms: 30000
+    land:
+      timeout_ms: 30000
+    velocity:
+      max_forward_m_s: 3.0
+      max_right_m_s: 3.0
+      max_up_m_s: 1.0
+      max_yaw_rate_deg_s: 90.0
+    goto:
+      frames: ["wgs84", "enu"]
+      max_distance_m: 500.0
+      max_speed_m_s: 5.0
+      acceptance_radius_m: 1.0
+      relative_altitude_m:
+        min: 0.5
+        max: 30.0
+    abort: {}
+  reports: ["facts", "pose", "battery", "gps", "home", "task"]
+  events: true

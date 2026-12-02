@@ -1,6 +1,6 @@
 # Drone Manager
 
-`drone_manager` 是机载电脑本地运行管理系统。它通过受白名单约束的 user systemd service 管理飞控连接、V1 Hub bridge、VINS 外部视觉、仿真、旧页面和自身；不包含飞行动作，也不能执行任意 Shell 命令。
+`drone_manager` 是机载电脑本地运行管理系统。它通过受白名单约束的 user systemd service 管理飞控连接、v2.1 Hub bridge、VINS 外部视觉、仿真、旧页面和自身；不包含飞行动作，也不能执行任意 Shell 命令。
 
 管理网页监听 `0.0.0.0:8090`，同一热点/局域网内的手机可直接打开 `http://<机载电脑IP>:8090`。**页面与 API 没有认证**，只适合可信内网；需要跨网访问时优先用 SSH 端口转发，不要映射到公网。
 
@@ -12,7 +12,7 @@ cd ~/drone_ws
 ./drone_manager/scripts/drone-manager status
 ```
 
-安装会登记 user units、启用管理页，并选择“实机飞控连接”和“实机 V1 Hub 连接”为下次开机自动启动项。它**不会**在安装时启动飞控。使服务在未登录桌面前也能开机运行，需要额外执行一次：
+安装会登记 user units、启用管理页，并选择“实机飞控连接”和“实机 v2.1 Hub 连接”为下次开机自动启动项。它**不会**在安装时启动飞控。使服务在未登录桌面前也能开机运行，需要额外执行一次：
 
 ```bash
 ./drone_manager/scripts/install --enable-linger

@@ -34,6 +34,7 @@ class Snapshot:
     armed: bool = False
     in_air: bool = False
     landed: bool = True
+    flight_phase: str = ""
     offboard: bool = False
     flight_mode: str = "UNKNOWN"
     position: object | None = None
@@ -121,6 +122,8 @@ class DronePx4Node(Node):
         with self._lock:
             self._snapshot.connected = connected
             self._snapshot.connection_status = status
+            if not connected:
+                self._snapshot.flight_phase = ""
         if connected:
             self.get_logger().info(status)
             if self._connection.system and self._offboard is None:
@@ -141,11 +144,22 @@ class DronePx4Node(Node):
                 self._snapshot.armed = bool(value)
                 disarm = not bool(value)
             elif name == "in_air":
-                self._snapshot.in_air = bool(value)
-                self._snapshot.landed = not bool(value)
+                # Use the two-state signal only until MAVSDK reports a known
+                # landed state. Its inverse cannot distinguish transitions.
+                if not self._snapshot.flight_phase:
+                    self._snapshot.in_air = bool(value)
+                    self._snapshot.landed = not bool(value)
             elif name == "landed_state":
-                self._snapshot.landed = value == telemetry.LandedState.ON_GROUND
-                self._snapshot.in_air = value == telemetry.LandedState.IN_AIR
+                phase = {
+                    telemetry.LandedState.ON_GROUND: "ground",
+                    telemetry.LandedState.TAKING_OFF: "taking_off",
+                    telemetry.LandedState.IN_AIR: "airborne",
+                    telemetry.LandedState.LANDING: "landing",
+                }.get(value, "")
+                self._snapshot.flight_phase = phase
+                if phase:
+                    self._snapshot.landed = phase == "ground"
+                    self._snapshot.in_air = phase == "airborne"
             elif name == "flight_mode":
                 self._snapshot.flight_mode = str(value)
                 self._snapshot.offboard = value == telemetry.FlightMode.OFFBOARD
@@ -347,10 +361,11 @@ class DronePx4Node(Node):
         message.armed = snapshot.armed
         message.in_air = snapshot.in_air
         message.landed = snapshot.landed
+        message.flight_phase = snapshot.flight_phase if snapshot.connected else ""
         message.offboard = snapshot.offboard
         # MAVSDK does not currently provide a failsafe stream in this node.
         # Keep the legacy bool for ROS compatibility, but make its validity
-        # explicit so the V1 UDP adapter emits null rather than a fake false.
+        # explicit so the UDP adapter can report an unknown value.
         message.failsafe = False
         message.failsafe_known = False
         health = snapshot.health
@@ -361,11 +376,18 @@ class DronePx4Node(Node):
         message.home_position_ok = bool(health.is_home_position_ok) if health else False
         message.flight_mode = snapshot.flight_mode
         message.status = snapshot.connection_status
-        # Prefer the EKF local z (same frame as Offboard control and
-        # /drone/telemetry/odometry).  EV-only setups can report
-        # position.relative_altitude_m == 0 forever because it is derived from
-        # the global/baro altitude, which has no valid source without GPS.
+        # PX4 SITL takeoff targets are relative to home, while the local
+        # EKF origin can sit below the launch surface. Hardware may use
+        # external vision without a valid global altitude.
         if (
+            self._simulation
+            and snapshot.position is not None
+            and health is not None
+            and health.is_home_position_ok
+            and math.isfinite(snapshot.position.relative_altitude_m)
+        ):
+            message.relative_altitude_m = float(snapshot.position.relative_altitude_m)
+        elif (
             snapshot.position_velocity_ned is not None
             and health is not None
             and health.is_local_position_ok

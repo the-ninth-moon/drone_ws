@@ -1,4 +1,4 @@
-"""Pure safety gate for entering V1 manual velocity control."""
+"""Pure safety gate for entering manual velocity control."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def stable_airborne_ready(
 
     A reported failsafe always blocks control.  Some MAVSDK integrations do
     not expose a failsafe stream and report ``None``; that unknown state is
-    retained in V1 telemetry but does not turn a healthy, controllable PX4
+    retained in telemetry but does not turn a healthy, controllable PX4
     flight into a permanent lockout.
     """
     if not state_is_fresh or not armed or not in_air or failsafe is True:

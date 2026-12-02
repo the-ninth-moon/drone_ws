@@ -32,7 +32,7 @@ HEADLESS=1 ./run_sim.sh  # 无头模式
 |---|---|
 | `./drone_control.sh` | 终端键盘控制，按 T 自动起飞，WASD 飞行，L 降落 |
 | `./drone_web.sh` | Flask Web 面板，8 方向按钮（按下持续/松开停止），一键起飞/降落；维护区可重启飞控或重启 VINS |
-| `./start_connect_server` | UDP Control Protocol V1 agent；连接新的 drone_server Hub，仿真和实机共用 |
+| `./start_connect_server` | UDP Control Protocol v2.1 agent；连接新的 drone_server Hub，默认仿真配置，实机使用 ./start_connect_server_hard.sh |
 | `./run_vins_hardware.sh` | 用实机 ROS 域启动 VINS-Fusion（`docs/vins_px4.md`） |
 | `./run_yopo_hardware.sh` | 用实机 ROS 域启动 YOPO 自主飞行栈（`docs/yopo_hardware.md`） |
 | `./start_fly_hardware_with_web.sh` | 实机：一条命令同时启动飞控连接和 Web 面板 |
