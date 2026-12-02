@@ -18,6 +18,8 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import BatteryState, NavSatFix
 
+from .enu_heading import heading_from_quaternion
+
 _logger = logging.getLogger("drone_client.telemetry")
 
 
@@ -45,6 +47,8 @@ class TelemetryReporter:
         self._absolute_altitude_m: float | None = None
         self._position_enu: dict[str, float] | None = None
         self._velocity_enu: dict[str, float] | None = None
+        # Compass heading for the V1 ``heading_deg`` field (None = unknown).
+        self._heading_deg: float | None = None
 
         # Battery.
         self._voltage_v: float | None = None
@@ -105,6 +109,10 @@ class TelemetryReporter:
                 "up": msg.twist.twist.linear.z,
             }
             self._odom_received_at = time.monotonic()
+            orientation = msg.pose.pose.orientation
+            self._heading_deg = heading_from_quaternion(
+                orientation.w, orientation.x, orientation.y, orientation.z,
+            )
 
     def _on_gps(self, msg: NavSatFix) -> None:
         if msg.status.status < 0:
@@ -200,12 +208,17 @@ class TelemetryReporter:
             data: dict = {"sample_timestamp_ms": None}
             ages: list[int] = []
             odom_age = self._age_ms(self._odom_received_at)
-            if odom_age is not None and odom_age <= 1000:
+            odom_fresh = odom_age is not None and odom_age <= 1000
+            if odom_fresh:
                 if self._position_enu is not None:
                     data["position_enu_m"] = dict(self._position_enu)
                 if self._velocity_enu is not None:
                     data["velocity_enu_m_s"] = dict(self._velocity_enu)
                 ages.append(odom_age)
+            # heading_deg is required by the contract: the heading is derived from
+            # the same odometry sample, so it is null exactly when odometry is.
+            heading = self._heading_deg if odom_fresh else None
+            data["heading_deg"] = round(heading, 1) if heading is not None else None
             gps_age = self._age_ms(self._gps_received_at)
             if gps_age is not None and gps_age <= 1000 and all(
                 value is not None for value in (self._latitude_deg, self._longitude_deg, self._absolute_altitude_m)

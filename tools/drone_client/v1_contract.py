@@ -251,6 +251,11 @@ def _validate_data(message_type: str, data: dict[str, Any]) -> str | None:
         error = _validate_sample_fields(data, nullable_age=False)
         if error:
             return error
+        if "heading_deg" not in data:
+            return "telemetry requires data.heading_deg"
+        heading = data["heading_deg"]
+        if heading is not None and not (_finite_number(heading) and 0 <= heading <= 360):
+            return "data.heading_deg must be a number within 0..360 or null"
         groups = ("position_enu_m", "velocity_enu_m_s", "gps")
         if not any(group in data for group in groups):
             return "telemetry requires a position, velocity, or gps group"

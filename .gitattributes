@@ -1,0 +1,8 @@
+# This repository runs on Linux (ROS 2 / PX4 on-board computers and WSL).
+# Keep every text file LF in the working tree so shell scripts keep a usable
+# shebang, and normalise old CRLF blobs on the next checkout.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.a binary
+*.exe binary
