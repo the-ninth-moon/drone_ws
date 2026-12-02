@@ -1,0 +1,18 @@
+[Unit]
+Description=Drone hardware UDP Control Protocol v2.1 Hub bridge
+After=network-online.target drone-hardware.service
+Wants=network-online.target
+PartOf=drone-autostart.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/drone_ws
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/drone_ws/start_connect_server_hard.sh
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+
+[Install]
+WantedBy=drone-autostart.target

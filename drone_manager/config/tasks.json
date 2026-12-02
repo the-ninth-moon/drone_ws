@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "manager": {"host": "0.0.0.0", "port": 8090, "autostart_target": "drone-autostart.target"},
+  "tasks": [
+    {"id": "hardware", "label": "实机飞控连接", "unit": "drone-hardware.service", "launcher": "run_hardware.sh", "kind": "service", "autostart_allowed": true, "description": "串口 MAVLink、MAVSDK 与 ROS 2 飞控节点。不会自动解锁或起飞。", "logs": ["/tmp/drone_px4/ros"]},
+    {"id": "v1_hardware", "label": "实机 v2.1 Hub 连接", "unit": "drone-v1-hardware.service", "launcher": "start_connect_server_hard.sh", "kind": "service", "autostart_allowed": true, "description": "将实机 ROS 状态和 v2.1 控制接口连接到配置的 Hub。", "logs": []},
+    {"id": "vins_hardware", "label": "实机 VINS 外部视觉", "unit": "drone-vins.service", "launcher": "run_vins_hardware.sh", "kind": "service", "autostart_allowed": true, "description": "D435i 双目+IMU 的 VINS-Fusion 估计器；位姿由 drone_px4_node 作为 PX4 external vision 转发。飞控参数与安装标定见 docs/vins_px4.md。", "logs": ["/tmp/opencode/vins_logs"]},
+    {"id": "yopo_hardware", "label": "实机 YOPO 自主飞行（常开）", "unit": "drone-yopo.service", "launcher": "run_yopo_hardware.sh", "kind": "service", "autostart_allowed": true, "description": "YOPO 策略网络 + yopo_px4_bridge。默认常开也没关系：没有目标点时桥接一个字节都不发，起飞、方向键、摇杆完全不受影响；点地图给目标才自动接管 offboard，目标点 2 m 内自动停住。速度按 3.0（规划）/ 2.0（桥接上限）m/s 调好，详见 docs/yopo_hardware.md。", "logs": ["/tmp/opencode/yopo_logs"]},
+    {"id": "sitl", "label": "PX4 SITL / Gazebo", "unit": "drone-sitl.service", "launcher": "run_sim.sh", "kind": "session", "autostart_allowed": false, "description": "标准 PX4 SITL 和 Gazebo 仿真会话；默认绝不随开机启动。", "logs": ["/tmp/drone_px4"]},
+    {"id": "sitl_camera", "label": "PX4 SITL 深度相机", "unit": "drone-sitl-camera.service", "launcher": "run_sim_camera.sh", "kind": "session", "autostart_allowed": false, "description": "带 Gazebo RGB/Depth 相机桥接的仿真会话；默认绝不随开机启动。", "logs": ["/tmp/drone_px4"]},
+    {"id": "v1_sim", "label": "仿真 v2.1 Hub 连接", "unit": "drone-v1-sim.service", "launcher": "start_connect_server_sim.sh", "kind": "session", "autostart_allowed": false, "description": "将 Domain 42 的 SITL ROS 图连接到 v2.1 Hub。", "logs": []},
+    {"id": "legacy_web", "label": "旧版本地 Web 控制页", "unit": "drone-legacy-web.service", "launcher": "drone_web.sh", "kind": "service", "autostart_allowed": true, "description": "旧 drone_web 页面，仅为兼容保留；新飞行控制应使用 v2.1 Hub 页面。该页也是 VINS 重启入口，可按需设为开机启动。", "logs": []},
+    {"id": "dsh_web", "label": "DSH 网页 3080（局域网）", "unit": "drone-dshweb.service", "launcher": "run_dsh_web.sh", "kind": "service", "autostart_allowed": true, "description": "DeepSeek Harness 网页，绑定本机局域网 IP 的 3080 端口，同一热点下的手机可直接访问；登录 token 在本任务日志里。该页能读写本机文件并执行命令，只在自己可控的热点内开启。", "logs": []},
+    {"id": "manager", "label": "机载电脑管理页", "unit": "drone-manager.service", "launcher": "drone_manager/scripts/drone-manager-server", "kind": "service", "autostart_allowed": false, "description": "本地任务管理网页自身。", "logs": []}
+  ],
+  "catalog_only": [
+    {"path": "start_connect_server", "classification": "internal-config", "reason": "v2.1 Hub 地址的共享配置基础，被两个明确的实机/仿真入口调用。"},
+    {"path": "drone_client.sh", "classification": "legacy", "reason": "旧客户端入口；V1 使用 start_connect_server_sim.sh 或 start_connect_server_hard.sh。"},
+    {"path": "drone_control.sh", "classification": "manual", "reason": "直接飞行控制测试工具；不应由管理网页启动。"},
+    {"path": "start_fly_hardware_with_web.sh", "classification": "deprecated", "reason": "旧的复合启动器，包含不安全的模糊 pkill 停止逻辑。"},
+    {"path": "stop_fly_hardware_with_web.sh", "classification": "deprecated", "reason": "由 Manager 的 systemd 停止和遗留进程清理代替。"},
+    {"path": "stop_sim.sh", "classification": "deprecated", "reason": "由 drone-sitl.service / drone-sitl-camera.service 停止代替。"},
+    {"path": "install_autostart.sh", "classification": "deprecated", "reason": "旧 root service 安装器；由 drone-manager install 代替。"},
+    {"path": "disable_fly_hardware_autostart.sh", "classification": "deprecated", "reason": "旧 root service 停用器；由 Manager 自动启动开关代替。"}
+  ],
+  "legacy_process_markers": ["tools/drone_web/app.py", "start_fly_hardware_with_web.sh", "hardware.yaml"]
+}

@@ -2,5 +2,61 @@ drone_px4_node:
   ros__parameters:
     connection_uri: "serial:///dev/ttyACM0:921600"
     command_timeout_s: 0.3
-    max_speed_m_s: 1.0
-    max_yaw_rate_rad_s: 0.8
+    # Node-wide ceiling for every /drone/cmd_vel client (WASD, V1 virtual
+    # joystick, YOPO).  YOPO has its own, much lower, cap in
+    # yopo_px4_bridge (max_speed_m_s=2.0, YOPO_MAX_SPEED) plus a 0.5 m/s
+    # approach taper, so the autonomy limit does not throttle manual flight.
+    max_speed_m_s: 5.0
+    # Manual flight yaw rate (matches sitl.yaml).  YOPO can be capped lower
+    # through yopo_px4_bridge's max_yaw_rate_rad_s without affecting this.
+    max_yaw_rate_rad_s: 1.5
+    # EV-only indoor: PX4's COM_ARM_WO_GPS=1 permits arming without a
+    # global/home position, but MAVSDK's is_armable includes them. This flag
+    # matches PX4's policy. Set true when GPS is primary (RTL needs home).
+    arm_require_global_position: false
+
+    # --- VINS-Fusion -> PX4 external vision (MAVLink ODOMETRY) -----------
+    # The bridge runs inside this node, on the same MAVSDK/serial link.
+    # PX4 ignores it until EKF2_EV_CTRL is non-zero (see docs/vins_px4.md).
+    vision_enabled: true
+    # VINS publishes two usable body poses:
+    #   /odometry       optimised state, one message per processed frame.
+    #                   Limited to ~22 Hz here (30 fps camera, tracker cost);
+    #                   it can never exceed the camera frame rate.
+    #   /imu_propagate  IMU-propagated state between optimisations, ~200 Hz,
+    #                   pose + world velocity in the same VINS world frame.
+    # Use the propagated stream so PX4 gets a steady 30 Hz EV feed while the
+    # optimiser keeps correcting it at ~20 Hz.  30 Hz is enough for EKF2 and
+    # costs noticeably less CPU than 50 Hz on this Jetson.  Switch back to
+    # "/odometry" if the propagated pose proves noisier in flight.
+    vision_topic: "/imu_propagate"
+    # D435i IMU frame (x right, y down, z forward) -> airframe FRD.
+    # Default assumes the camera is mounted forward-facing and level.
+    # Verified 2026-10-21 by hand-rotation calibration: 630 pairs, 35.2 deg
+    # motion, VIO displacement 0.69 m, best [90,0,90] RMS 2.4 deg.
+    vision_mount_rpy_deg: [90.0, 0.0, 90.0]
+    vision_position_std_m: 0.05
+    vision_roll_pitch_std_deg: 1.0
+    vision_yaw_std_deg: 2.0
+    vision_velocity_std_m_s: 0.10
+    vision_quality_percent: 100
+    vision_max_age_s: 0.35
+    vision_max_rate_hz: 30.0
+    # Align the VIO frame to PX4 NED only while the vehicle is still on the ground.
+    vision_alignment_speed_m_s: 0.20
+    vision_require_landed_for_alignment: true
+    # "zero": always align the VIO origin to the EKF origin (boot/takeoff
+    #         point). Safe when PX4 has no GPS/EV yet; also used after a VINS
+    #         restart on the ground.
+    # "px4":  always use PX4's EKF position. Only for setups where it is known
+    #         to be valid (e.g. GPS-aided).
+    vision_alignment_position_mode: "zero"
+    vision_realign_gap_s: 2.0
+    vision_debug_topic: "/drone/telemetry/vision"
+    # true = compute/publish the mapped pose but do not send ODOMETRY to PX4.
+    vision_dry_run: false
+    # Divergence guard: a VIO jump/runaway is not forwarded to PX4.
+    # Recover on the ground with /drone/control/vision_reset or a VINS restart.
+    vision_max_position_jump_m: 2.0
+    vision_max_position_m: 30.0
+    vision_max_speed_m_s: 5.0

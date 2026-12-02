@@ -7,6 +7,7 @@ its internal lock so the Flask thread always sees a consistent view.
 from __future__ import annotations
 
 import logging
+import math
 
 from drone_interfaces.msg import VehicleState
 from nav_msgs.msg import Odometry
@@ -16,6 +17,13 @@ from sensor_msgs.msg import BatteryState
 from .ros_bridge import RosBridge
 
 _logger = logging.getLogger("drone_web.state_monitor")
+
+
+def _yaw_deg_from_quaternion(x: float, y: float, z: float, w: float) -> float:
+    """Heading (ENU, radians from East, CCW) of a ROS ENU/FLU quaternion."""
+    siny_cosp = 2.0 * (w * z + x * y)
+    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+    return math.degrees(math.atan2(siny_cosp, cosy_cosp))
 
 
 class StateMonitor:
@@ -66,11 +74,13 @@ class StateMonitor:
         )
 
     def _on_odometry(self, msg: Odometry) -> None:
-        """Capture ENU position for optional display."""
+        """Capture ENU position and heading for the map panel."""
+        q = msg.pose.pose.orientation
         self._bridge.update_state(
             position_x=msg.pose.pose.position.x,
             position_y=msg.pose.pose.position.y,
             position_z=msg.pose.pose.position.z,
+            yaw_deg=_yaw_deg_from_quaternion(q.x, q.y, q.z, q.w),
         )
 
     def _on_battery(self, msg: BatteryState) -> None:

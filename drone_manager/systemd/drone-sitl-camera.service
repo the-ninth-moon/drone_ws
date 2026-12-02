@@ -1,0 +1,16 @@
+[Unit]
+Description=PX4 SITL and Gazebo depth-camera simulation
+After=graphical-session.target
+PartOf=drone-autostart.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/drone_ws
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/drone_ws/run_sim_camera.sh
+Restart=no
+TimeoutStopSec=35
+KillMode=control-group
+
+[Install]
+WantedBy=drone-autostart.target

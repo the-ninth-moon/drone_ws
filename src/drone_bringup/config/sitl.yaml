@@ -1,6 +1,10 @@
 drone_px4_node:
   ros__parameters:
     connection_uri: "udpin://0.0.0.0:14540"
+    # The hardware node owns 50051; SITL must use its own gRPC port or both
+    # nodes attach to the same mavsdk_server and SITL reports the real
+    # aircraft's telemetry (seen as armable=false with a 12 m "altitude").
+    mavsdk_server_port: 50041
     command_timeout_s: 0.3
     max_speed_m_s: 3.0
     max_yaw_rate_rad_s: 1.5

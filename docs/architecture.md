@@ -20,6 +20,10 @@ drone_px4_node（MAVSDK + ROS 2）
 MAVSDK 作为库集成在该节点中，不需要单独启动 MAVLink 代理、MAVROS 或
 `MicroXRCEAgent`。
 
+VINS-Fusion 的外部视觉也由该节点转发：`/odometry`（VIO）→ MAVSDK
+`mocap.set_odometry` → MAVLink `ODOMETRY` → PX4 EKF2。详见
+[vins_px4.md](vins_px4.md)。
+
 ## 边界规则
 
 - 上层程序只使用 `/drone/*`；
@@ -28,4 +32,4 @@ MAVSDK 作为库集成在该节点中，不需要单独启动 MAVLink 代理、M
 - SITL 与实机只替换连接参数，不复制控制逻辑；
 - ROS 2 话题是本项目对外稳定合同，不暴露 `/fmu/*` 或 `px4_msgs`。
 
-完整接口和开发顺序见 [开发指南.md](开发指南.md)。
+运行方式见 [runtime.md](runtime.md)，SITL 启动见 [sitl.md](sitl.md)。

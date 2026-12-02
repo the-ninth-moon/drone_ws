@@ -18,6 +18,11 @@ class OffboardStream:
         self._task = None
         self._logger = logging.getLogger("drone_px4_node.offboard")
 
+    @property
+    def active(self) -> bool:
+        """True while setpoints are being streamed to PX4."""
+        return self._active
+
     async def start(self) -> None:
         if self._active:
             return

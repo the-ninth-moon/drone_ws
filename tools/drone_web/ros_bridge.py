@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 import rclpy
-from geometry_msgs.msg import TwistStamped
+from geometry_msgs.msg import PoseStamped, TwistStamped
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from std_srvs.srv import SetBool, Trigger
@@ -48,6 +48,7 @@ class FlightSnapshot:
     position_x: float = 0.0
     position_y: float = 0.0
     position_z: float = 0.0
+    yaw_deg: float = 0.0
     armable: bool = False
     local_position_ok: bool = False
     global_position_ok: bool = False
@@ -70,6 +71,7 @@ class RosBridge:
         self._snapshot = FlightSnapshot()
         # Publishers created lazily once the node is alive.
         self._cmd_vel_pub = None
+        self._goal_pub = None
         self._pub_lock = threading.Lock()
 
     # ------------------------------------------------------------------
@@ -95,6 +97,11 @@ class RosBridge:
         with self._pub_lock:
             self._cmd_vel_pub = self._node.create_publisher(
                 TwistStamped, "/drone/cmd_vel", 10
+            )
+            # Goal topic consumed by the YOPO policy node (it subscribes to
+            # /move_base_simple/goal).  Clicking the map panel publishes here.
+            self._goal_pub = self._node.create_publisher(
+                PoseStamped, "/move_base_simple/goal", 10
             )
         self._ready.set()
         try:
@@ -158,6 +165,37 @@ class RosBridge:
     def stop_velocity(self) -> None:
         """Convenience wrapper that publishes a zero-velocity command."""
         self.publish_velocity(0.0, 0.0, 0.0, 0.0)
+
+    # ------------------------------------------------------------------
+    # YOPO goal publishing
+    # ------------------------------------------------------------------
+
+    def publish_goal(self, x: float, y: float, z: float = 2.0) -> bool:
+        """Publish a YOPO goal (``PoseStamped`` on ``/move_base_simple/goal``).
+
+        The YOPO node reads only ``position.x``/``position.y`` and pins the
+        altitude itself, so ``z`` is informational.  Returns False if the node
+        is not ready.
+        """
+        with self._pub_lock:
+            if self._goal_pub is None or self._node is None:
+                return False
+            msg = PoseStamped()
+            msg.header.stamp = self._node.get_clock().now().to_msg()
+            msg.header.frame_id = "world"
+            msg.pose.position.x = float(x)
+            msg.pose.position.y = float(y)
+            msg.pose.position.z = float(z)
+            msg.pose.orientation.w = 1.0
+            self._goal_pub.publish(msg)
+            return True
+
+    def goal_subscribers(self) -> int:
+        """Number of subscribers on the goal topic (YOPO present when > 0)."""
+        with self._pub_lock:
+            if self._goal_pub is None:
+                return -1
+            return self._goal_pub.get_subscription_count()
 
     # ------------------------------------------------------------------
     # Service helpers (mirrors ``tools/drone_control.py``)

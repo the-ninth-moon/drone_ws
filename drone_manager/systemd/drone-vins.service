@@ -1,0 +1,22 @@
+[Unit]
+Description=VINS-Fusion D435i stereo-inertial odometry (PX4 external vision)
+After=network.target drone-hardware.service
+PartOf=drone-autostart.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/drone_ws
+Environment=PYTHONUNBUFFERED=1
+Environment=HARDWARE_ROS_DOMAIN_ID=0
+Environment=VINS_LOG_DIR=/tmp/opencode/vins_logs
+ExecStart=%h/drone_ws/run_vins_hardware.sh
+# start_vins.sh exits 0 when vins_node dies, so restart unconditionally.
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+
+[Install]
+WantedBy=drone-autostart.target

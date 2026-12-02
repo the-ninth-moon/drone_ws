@@ -10,7 +10,7 @@ LOG_DIR="${LOG_DIR:-/tmp/drone_px4}"
 PX4_MODEL_PATH="${PX4_MODEL_PATH:-}"
 PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500}"
 # Keep local SITL separate from a real vehicle's ROS graph on this computer.
-# The V1 agent launcher uses the same default.
+# The v2.1 agent launcher uses the same default.
 SITL_ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID:-42}"
 PX4_AUTOPILOT_DIR="${PX4_ROOT}/PX4-Autopilot"
 PX4_BUILD_DIR="${PX4_AUTOPILOT_DIR}/build/px4_sitl_default"
@@ -69,6 +69,12 @@ cleanup() {
   [[ -n "${PX4_PID:-}" ]] && kill "${PX4_PID}" 2>/dev/null
   wait "${NODE_PID:-}" 2>/dev/null
   wait "${PX4_PID:-}" 2>/dev/null
+  # Gazebo is started by PX4, so killing PX4 orphans it; a leftover world makes
+  # the next launch reuse it and never open a window.
+  if [[ "${PX4_INSTANCE}" == "0" ]]; then
+    pkill -f "gz sim -g" 2>/dev/null
+    pkill -f "gz sim .*${PX4_GZ_WORLD:-default}\.sdf" 2>/dev/null
+  fi
   if [[ -S "${PX4_SOCKET}" ]] && command -v fuser >/dev/null 2>&1 \
       && ! fuser "${PX4_SOCKET}" >/dev/null 2>&1; then
     rm -f "${PX4_SOCKET}"
@@ -85,7 +91,11 @@ echo "Starting PX4 SITL (instance ${PX4_INSTANCE}, ROS domain ${ROS_DOMAIN_ID})"
   # spin motors without producing stable thrust.  The base SITL must resolve
   # x500 from PX4's own model directory only.
   MODEL_PATH="${PX4_MODEL_PATH:-${PX4_GZ_MODELS}}"
-  export GZ_SIM_RESOURCE_PATH="${MODEL_PATH}:${PX4_GZ_WORLDS}"
+  RESOURCE_PATH="${MODEL_PATH}"
+  if [[ -n "${GZ_EXTRA_RESOURCE_PATH:-}" ]]; then
+    RESOURCE_PATH="${RESOURCE_PATH}:${GZ_EXTRA_RESOURCE_PATH}"
+  fi
+  export GZ_SIM_RESOURCE_PATH="${RESOURCE_PATH}:${PX4_GZ_WORLDS}"
   export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
   export PX4_SIM_MODEL
   # PX4 starts the Gazebo GUI when HEADLESS is unset.  The old external

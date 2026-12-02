@@ -1,0 +1,18 @@
+[Unit]
+Description=DeepSeek Harness web UI (LAN, 3080)
+After=network-online.target default.target
+PartOf=drone-autostart.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/drone_ws
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/drone_ws/run_dsh_web.sh
+Restart=on-failure
+RestartSec=5
+# dsh keeps sessions under ~/.dsh; a stop must not tear them apart mid-write.
+TimeoutStopSec=20
+KillMode=control-group
+
+[Install]
+WantedBy=drone-autostart.target

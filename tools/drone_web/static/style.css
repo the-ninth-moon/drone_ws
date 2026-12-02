@@ -157,10 +157,136 @@ body {
 
 #maintenance {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+/* Two positioning-profile reboot buttons plus the VINS restart: keep them
+   compact so two fit per row and the third wraps full width. */
+#maintenance .action-btn {
+  flex: 1 1 45%;
+  padding: 14px 0;
+  font-size: 15px;
 }
 
 .reboot { background: #3a3a5a; color: #ccd6ff; }
 .reboot:hover { background: #4a4a70; }
 .reboot:disabled { background: #2a2a3a; color: #556; cursor: not-allowed; }
+
+.vins { background: #2a4a52; color: #cbeef5; }
+.vins:hover { background: #356070; }
+.vins:disabled { background: #22333a; color: #556; cursor: not-allowed; }
+
+/* ---------------------------------------------------------------------
+   VINS / external-vision diagnostics
+   --------------------------------------------------------------------- */
+
+#vins-panel,
+#yopo-panel {
+  margin-top: 12px;
+  background: #16213e;
+  border-radius: 12px;
+  padding: 12px 16px;
+  font-size: 13px;
+}
+
+.vins-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.vins-title { color: #8892b0; font-weight: 700; letter-spacing: 0.3px; }
+
+.vins-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+.vins-badge.ok      { background: #1f4a2c; color: #6ee78a; }
+.vins-badge.waiting { background: #493b22; color: #ffe0a8; }
+.vins-badge.stale   { background: #493b22; color: #ffcc88; }
+.vins-badge.off     { background: #2a2a3a; color: #8892b0; }
+.vins-badge.no_depth,
+.vins-badge.no_odom,
+.vins-badge.waiting_cmd { background: #493b22; color: #ffe0a8; }
+.vins-badge.no_goal     { background: #1b3550; color: #8fd0ff; }
+.vins-badge.controlling { background: #1f4a2c; color: #6ee78a; }
+
+.vins-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  font-family: "SF Mono", "Cascadia Code", monospace;
+}
+.vins-grid span { color: #8892b0; }
+.vins-grid b { text-align: right; color: #d6e2f5; font-weight: 600; }
+
+.vins-verdict {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #24304a;
+  color: #b9c7dd;
+}
+.vins-verdict.fused    { color: #6ee78a; }
+.vins-verdict.mismatch { color: #ffb86b; }
+.vins-verdict.ev_only  { color: #8fd0ff; }
+.vins-verdict.gps_only { color: #ffe0a8; }
+.vins-verdict.none     { color: #e77a7a; }
+.vins-verdict.no_depth,
+.vins-verdict.no_odom,
+.vins-verdict.waiting_cmd { color: #ffb86b; }
+.vins-verdict.no_goal     { color: #8fd0ff; }
+.vins-verdict.controlling { color: #6ee78a; }
+
+/* YOPO stack buttons */
+#yopo-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+#yopo-actions .action-btn {
+  flex: 1 1 30%;
+  padding: 10px 0;
+  font-size: 13px;
+  letter-spacing: 0.2px;
+}
+.yopo      { background: #26405a; color: #cfe4ff; }
+.yopo:hover { background: #35557a; }
+.yopo-stop { background: #5a2a2a; color: #ffd9dc; }
+.yopo-stop:hover { background: #7a3636; }
+
+/* ---------------------------------------------------------------------
+   Map / YOPO goal panel
+   --------------------------------------------------------------------- */
+
+#map-panel {
+  background: #16213e;
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 16px;
+}
+
+#map-canvas {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+#map-info {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #8892b0;
+  font-family: "SF Mono", "Cascadia Code", monospace;
+}
+
+#goal-text { color: #e7c14a; white-space: nowrap; }

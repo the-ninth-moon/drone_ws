@@ -15,6 +15,7 @@ Endpoint summary
 ``POST /api/takeoff``       – one-shot auto-takeoff
 ``POST /api/land``          – land + disarm
 ``POST /api/reboot``        – reboot the flight controller (ground only)
+``POST /api/vins/restart``  – restart the VINS-Fusion estimator (ground only)
 ``POST /api/velocity``      – publish ``{x, y, z, yaw}`` to ``/drone/cmd_vel``
 """
 
@@ -39,20 +40,34 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 from drone_web.flight_commands import FlightCommands  # noqa: E402
+from drone_web.reboot_profiles import PROFILES, RebootProfiles  # noqa: E402
 from drone_web.ros_bridge import RosBridge  # noqa: E402
 from drone_web.state_monitor import StateMonitor  # noqa: E402
+
+from std_srvs.srv import Trigger  # noqa: E402
 from drone_web.velocity_control import VelocityControl  # noqa: E402
+from drone_web.vins_monitor import VinsMonitor  # noqa: E402
+from drone_web.vins_service import VinsService, restart_blocked_reason  # noqa: E402
+from drone_web.yopo_monitor import YopoMonitor  # noqa: E402
+from drone_web.yopo_service import YopoService  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / "templates"
 STATIC = ROOT / "static"
 
 
-def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
+def create_app(
+    speed: float = 0.5,
+    yaw_rate: float = 0.5,
+    vins_service: VinsService | None = None,
+    reboot_profiles: RebootProfiles | None = None,
+    yopo_service: YopoService | None = None,
+) -> Flask:
     """Build the Flask application and its ROS 2 dependencies.
 
     The ROS node is started once and kept alive for the lifetime of the
-    server process.
+    server process.  *vins_service* and *reboot_profiles* are injectable so the
+    maintenance routes can be exercised without touching systemd or PX4.
     """
     app = Flask("drone_web", template_folder=str(TEMPLATES), static_folder=str(STATIC))
 
@@ -65,6 +80,21 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
     monitor.attach(bridge.node)
     flight = FlightCommands(bridge)
     vel = VelocityControl(bridge)
+    vins = vins_service if vins_service is not None else VinsService()
+    vins_diag = VinsMonitor(bridge.node)
+    profiles = reboot_profiles if reboot_profiles is not None else RebootProfiles()
+    yopo = yopo_service if yopo_service is not None else YopoService()
+    yopo_diag = YopoMonitor(bridge.node)
+
+    def _goal_subscribers() -> int:
+        """Subscribers on the goal topic, excluding this page's own monitor.
+
+        YopoMonitor subscribes to /move_base_simple/goal to show the last goal,
+        so the raw count is always at least one; only the extra subscribers
+        mean that a policy node (YOPO) is listening.
+        """
+        count = bridge.goal_subscribers()
+        return count if count < 0 else max(0, count - 1)
 
     # SSE fan-out — each connected client gets a queue; a single timer
     # thread pushes snapshots into every queue at ~5 Hz.
@@ -87,12 +117,16 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
                 "position_x": snapshot.position_x,
                 "position_y": snapshot.position_y,
                 "position_z": snapshot.position_z,
+                "yaw_deg": snapshot.yaw_deg,
                 "armable": snapshot.armable,
                 "local_position_ok": snapshot.local_position_ok,
                 "global_position_ok": snapshot.global_position_ok,
                 "home_position_ok": snapshot.home_position_ok,
                 "battery_voltage_v": snapshot.battery_voltage_v,
                 "battery_remaining_percent": snapshot.battery_remaining_percent,
+                "goal_subscribers": _goal_subscribers(),
+                "vins": vins_diag.snapshot(),
+                "yopo": yopo_diag.snapshot(_goal_subscribers()),
             }
         )
         with _sse_lock:
@@ -120,7 +154,39 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
     @app.route("/")
     def index():
         """Serve the main control panel."""
-        return render_template("index.html")
+        return render_template("index.html", reboot_profiles=PROFILES)
+
+    @app.route("/api/reboot-profile/<name>", methods=["POST"])
+    def api_reboot_profile(name):
+        """Write the positioning preset for *name*, then reboot the FC.
+
+        The profile name is the only browser input and must exist in the
+        whitelist; parameter names and values are fixed server-side.
+        """
+        if name not in PROFILES:
+            return jsonify({"success": False, "message": "unknown positioning profile"}), 404
+        state = bridge.get_state()
+        if not state.connected:
+            return jsonify({"success": False, "message": "PX4 is not connected"})
+        if state.in_air or state.armed:
+            return jsonify(
+                {
+                    "success": False,
+                    "message": "land and disarm before switching the positioning profile",
+                }
+            )
+        ok, message = profiles.apply(name)
+        if not ok:
+            return jsonify({"success": False, "message": message})
+        # Reboot through the node's guarded service so the same preflight
+        # checks apply as the plain reboot action.
+        rebooted, reboot_message = flight.reboot()
+        return jsonify(
+            {
+                "success": rebooted,
+                "message": "%s; %s" % (message, reboot_message),
+            }
+        )
 
     @app.route("/api/state/stream")
     def state_stream() -> Response:
@@ -172,6 +238,51 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
         ok, msg = flight.reboot()
         return jsonify({"success": ok, "message": msg})
 
+    @app.route("/api/vins")
+    def api_vins():
+        """Current VINS diagnostics snapshot (same object as the SSE field)."""
+        return jsonify(vins_diag.snapshot())
+
+    @app.route("/api/yopo")
+    def api_yopo():
+        """Current YOPO autonomy-stack diagnostics snapshot."""
+        return jsonify(yopo_diag.snapshot(_goal_subscribers()))
+
+    @app.route("/api/yopo/<action>", methods=["POST"])
+    def api_yopo_action(action):
+        """Start/stop/restart the YOPO stack; only whitelisted actions exist."""
+        if action not in ("start", "stop", "restart"):
+            return jsonify({"success": False, "message": "unknown yopo action"}), 404
+        ok, message = yopo.action(action)
+        return jsonify({"success": ok, "message": message})
+
+    @app.route("/api/yopo/clear-goal", methods=["POST"])
+    def api_yopo_clear_goal():
+        """Stop following YOPO while leaving the stack running.
+
+        The bridge keeps publishing zero velocity until an operator sends a new
+        goal, so the vehicle holds position instead of running away from the
+        old one.  The service is provided by yopo_px4_bridge itself.
+        """
+        ok, message = bridge.call_service(
+            Trigger, "/yopo_px4_bridge/clear_goal", Trigger.Request(), timeout=3.0
+        )
+        return jsonify({"success": ok, "message": message})
+
+    @app.route("/api/vins/restart", methods=["POST"])
+    def api_vins_restart():
+        """Restart the VINS-Fusion estimator service.
+
+        The unit is fixed in ``vins_service``; the request carries no
+        parameters.  Airborne restarts are refused because VINS is PX4's only
+        external-vision source and only re-aligns on the ground.
+        """
+        blocked = restart_blocked_reason(in_air=bridge.get_state().in_air)
+        if blocked:
+            return jsonify({"success": False, "message": blocked})
+        ok, msg = vins.restart()
+        return jsonify({"success": ok, "message": msg})
+
     @app.route("/api/velocity", methods=["POST"])
     def api_velocity():
         """Publish a velocity setpoint.
@@ -186,6 +297,23 @@ def create_app(speed: float = 0.5, yaw_rate: float = 0.5) -> Flask:
             yaw=float(data.get("yaw", 0.0)),
         )
         return jsonify({"success": True})
+
+    @app.route("/api/goal", methods=["POST"])
+    def api_goal():
+        """Send a YOPO goal (map click).
+
+        Expects JSON ``{"x": <east m>, "y": <north m>, "z": <alt m>}``.  The
+        goal is published on ``/move_base_simple/goal`` for the YOPO policy
+        node; the aircraft must be airborne and in offboard for it to take
+        effect.
+        """
+        data = request.get_json(force=True)
+        ok = bridge.publish_goal(
+            x=float(data.get("x", 0.0)),
+            y=float(data.get("y", 0.0)),
+            z=float(data.get("z", 2.0)),
+        )
+        return jsonify({"success": ok, "subscribers": _goal_subscribers()})
 
     # ------------------------------------------------------------------
     # Shutdown hook — send zero velocity before exiting

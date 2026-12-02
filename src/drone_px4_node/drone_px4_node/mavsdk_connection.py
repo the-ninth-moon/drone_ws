@@ -16,8 +16,21 @@ class MavsdkConnection:
     # ttyACM node) and a stale mavsdk_server would otherwise wait forever.
     CONNECT_TIMEOUT_S = 10.0
 
-    def __init__(self, uri: str, on_telemetry: Callable[[str, object], None], on_connection: Callable[[bool, str], None]):
+    def __init__(
+        self,
+        uri: str,
+        on_telemetry: Callable[[str, object], None],
+        on_connection: Callable[[bool, str], None],
+        server_port: int = 50051,
+    ):
         self.uri = uri
+        # Each System() spawns its own mavsdk_server, and the default gRPC port
+        # is shared by every node on the machine.  With a real aircraft
+        # (serial) and a SITL instance running side by side, the second server
+        # cannot bind 50051 and its client silently attaches to the *first*
+        # vehicle's server -- SITL then reports the real aircraft's telemetry.
+        # Give every graph its own port.
+        self.server_port = int(server_port)
         self._on_telemetry = on_telemetry
         self._on_connection = on_connection
         self._logger = logging.getLogger("drone_px4_node.mavsdk")
@@ -49,7 +62,7 @@ class MavsdkConnection:
         backoff = 1.0
         max_backoff = 16.0
         while not self._stop.is_set():
-            self.system = System()
+            self.system = System(port=self.server_port)
             telemetry_event = asyncio.Event()
             self._telemetry_event = telemetry_event
             try:
@@ -65,6 +78,14 @@ class MavsdkConnection:
                         f"PX4 did not connect within {self.CONNECT_TIMEOUT_S:.0f}s"
                     )
                 backoff = 1.0
+                # YOPO closes its position loop on /drone/telemetry/odometry.
+                # PX4's default LOCAL_POSITION_NED rate left that feedback at
+                # ~10 Hz, which shows up as stop-and-go motion; ask for 50 Hz so
+                # the bridge can publish a fresh pose at its own 20 Hz.
+                try:
+                    await self.system.telemetry.set_rate_position_velocity_ned(50.0)
+                except Exception as exc:  # noqa: BLE001
+                    self._logger.warning(f"could not raise the NED telemetry rate: {exc}")
                 self._on_connection(True, f"connected to {self.uri}")
                 self._tasks = [
                     asyncio.create_task(self._watch_connection()),
