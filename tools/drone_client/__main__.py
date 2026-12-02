@@ -1,23 +1,17 @@
-"""Entry-point for the PX4 onboard phone-bridge.
-
-Usage::
-
-    python3 -m drone_client --config tools/drone_client/config.yaml
-"""
+"""Entry-point for the PX4 onboard UDP Control Protocol v2.1 agent (ROS 1)."""
 
 from __future__ import annotations
 
 import argparse
 import logging
 import sys
-from pathlib import Path
 
-import rclpy
-from rclpy.executors import ExternalShutdownException
+import rospy
+
+from .v2_drone_bridge import DroneV2Bridge
 
 
 def _load_config(path: str) -> dict:
-    """Load a YAML configuration file (requires PyYAML)."""
     try:
         import yaml
     except ImportError:
@@ -30,22 +24,17 @@ def _load_config(path: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="PX4 onboard UDP Control Protocol V1 agent (UDP ↔ ROS 2 /drone/*)"
+        description="PX4 onboard UDP Control Protocol v2.1 agent (UDP <-> ROS 1 /drone/*)"
     )
     parser.add_argument(
         "--config",
         default="tools/drone_client/config.yaml",
         help="path to YAML configuration (default: tools/drone_client/config.yaml)",
     )
-    parser.add_argument(
-        "--hub-host",
-        help="override the reviewed config Hub host (for the V1 launcher script)",
-    )
-    parser.add_argument(
-        "--hub-port",
-        type=int,
-        help="override the reviewed config Hub UDP port (for the V1 launcher script)",
-    )
+    parser.add_argument("--hub-host", help="override configured Hub host")
+    parser.add_argument("--hub-port", type=int, help="override configured Hub UDP port")
+    parser.add_argument("--local-port", type=int, help="override local agent UDP port")
+    parser.add_argument("--drone-id", help="override configured drone_id")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -61,25 +50,20 @@ def main() -> int:
         agent_config["hub_host"] = args.hub_host
     if args.hub_port is not None:
         agent_config["hub_port"] = args.hub_port
+    if args.local_port is not None:
+        agent_config["local_port"] = args.local_port
+    if args.drone_id is not None:
+        agent_config["drone_id"] = args.drone_id
 
-    # Resolve tools/ on sys.path so the drone_client package is importable
-    # when run as ``python3 -m drone_client`` from the workspace root.
-    _tools = str(Path(__file__).resolve().parent.parent)
-    if _tools not in sys.path:
-        sys.path.insert(0, _tools)
-
-    from drone_client.v1_drone_bridge import V1DroneBridge  # noqa: E402
-
-    rclpy.init()
-    node = V1DroneBridge(config)
+    rospy.init_node("drone_control_v2_agent")
+    node = DroneV2Bridge(config)
+    rospy.on_shutdown(node.destroy_node)
     try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
+        rospy.spin()
+    except (KeyboardInterrupt, rospy.ROSInterruptException):
         pass
     finally:
         node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
     return 0
 
 

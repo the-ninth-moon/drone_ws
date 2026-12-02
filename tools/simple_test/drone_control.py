@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Single-command PX4 keyboard controller.
+"""Single-command PX4 keyboard controller (ROS 1).
 
 The script waits for PX4, then lets the operator start the flight with ``T``.
-It talks to the project's ROS 2 facade only; MAVLink remains owned by
+It talks to the project's ROS 1 facade only; MAVLink remains owned by
 ``drone_px4_node``.
 """
 
@@ -15,56 +15,47 @@ import termios
 import time
 import tty
 
-import rclpy
+import rospy
 from geometry_msgs.msg import TwistStamped
-from rclpy.node import Node
-from std_srvs.srv import SetBool, Trigger
+from std_srvs.srv import SetBool, SetBoolRequest, Trigger, TriggerRequest
 
 from drone_interfaces.msg import VehicleState
-from drone_interfaces.srv import Takeoff
+from drone_interfaces.srv import Takeoff, TakeoffRequest
 
 
-class DroneControl(Node):
+class DroneControl:
     def __init__(self, speed: float, yaw_rate: float):
-        super().__init__("drone_control")
         self.speed = speed
         self.yaw_rate = yaw_rate
         self.state: VehicleState | None = None
-        self.publisher = self.create_publisher(TwistStamped, "/drone/cmd_vel", 10)
-        self.create_subscription(VehicleState, "/drone/state", self._on_state, 10)
+        self.publisher = rospy.Publisher("/drone/cmd_vel", TwistStamped, queue_size=10)
+        self._state_sub = rospy.Subscriber("/drone/state", VehicleState, self._on_state, queue_size=10)
 
     def _on_state(self, message: VehicleState) -> None:
         self.state = message
 
     def _call(self, service_type, name: str, request, timeout: float = 10.0):
-        client = self.create_client(service_type, name)
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and rclpy.ok():
-            if client.wait_for_service(timeout_sec=0.5):
-                break
-            rclpy.spin_once(self, timeout_sec=0.05)
-        else:
-            raise RuntimeError(f"service unavailable: {name}")
-
-        future = client.call_async(request)
-        deadline = time.monotonic() + timeout
-        while not future.done() and time.monotonic() < deadline and rclpy.ok():
-            rclpy.spin_once(self, timeout_sec=0.05)
-        if not future.done() or future.result() is None:
-            raise RuntimeError(f"service timed out: {name}")
-        return future.result()
+        try:
+            rospy.wait_for_service(name, timeout=timeout)
+        except rospy.ROSException as exc:
+            raise RuntimeError(f"service unavailable: {name}") from exc
+        proxy = rospy.ServiceProxy(name, service_type)
+        try:
+            return proxy(request)
+        except rospy.ServiceException as exc:
+            raise RuntimeError(f"service call failed ({name}): {exc}") from exc
 
     def wait_state(self, predicate, label: str, timeout: float = 30.0) -> None:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and rclpy.ok():
+        while time.monotonic() < deadline and not rospy.is_shutdown():
             if self.state is not None and predicate(self.state):
                 return
-            rclpy.spin_once(self, timeout_sec=0.1)
+            time.sleep(0.1)
         raise RuntimeError(f"state timeout: {label}")
 
     def publish_key(self, key: str) -> None:
         message = TwistStamped()
-        message.header.stamp = self.get_clock().now().to_msg()
+        message.header.stamp = rospy.Time.now()
         message.header.frame_id = "base_link"
         if key == "w":
             message.twist.linear.x = self.speed
@@ -85,28 +76,28 @@ class DroneControl(Node):
         self.publisher.publish(message)
 
     def arm(self, enabled: bool) -> None:
-        request = SetBool.Request()
+        request = SetBoolRequest()
         request.data = enabled
         result = self._call(SetBool, "/drone/control/arm", request)
         if not result.success:
             raise RuntimeError(result.message)
 
     def takeoff(self, altitude: float) -> None:
-        request = Takeoff.Request()
+        request = TakeoffRequest()
         request.altitude_m = altitude
         result = self._call(Takeoff, "/drone/control/takeoff", request, timeout=15.0)
         if not result.accepted:
             raise RuntimeError(result.message)
 
     def set_offboard(self, enabled: bool) -> None:
-        request = SetBool.Request()
+        request = SetBoolRequest()
         request.data = enabled
         result = self._call(SetBool, "/drone/control/offboard", request)
         if not result.success:
             raise RuntimeError(result.message)
 
     def land(self) -> None:
-        result = self._call(Trigger, "/drone/control/land", Trigger.Request(), timeout=15.0)
+        result = self._call(Trigger, "/drone/control/land", TriggerRequest(), timeout=15.0)
         if not result.success:
             raise RuntimeError(result.message)
 
@@ -122,9 +113,6 @@ def start_flight(node: DroneControl, altitude: float) -> None:
     print(f"起飞至 {altitude:.1f} m（再次按 T 可重试）...", flush=True)
     node.takeoff(altitude)
     node.wait_state(lambda state: state.in_air, "in_air", timeout=40.0)
-    # PX4 may report the takeoff transition as in-air before the vehicle has
-    # actually climbed.  Switching to Offboard immediately can then leave the
-    # motors spinning at zero velocity on the ground.  Wait for real altitude.
     climb_threshold = max(0.5, min(altitude * 0.5, altitude - 0.2))
     node.wait_state(
         lambda state: state.relative_altitude_m >= climb_threshold,
@@ -136,10 +124,7 @@ def start_flight(node: DroneControl, altitude: float) -> None:
 
 
 def shutdown(node: DroneControl) -> None:
-    # Ctrl-C may already have invalidated the ROS context.  Do not publish or
-    # create service clients after rclpy.shutdown(); that turns a clean exit
-    # into an RCLError traceback and can mask the actual flight result.
-    if not rclpy.ok():
+    if rospy.is_shutdown():
         return
     try:
         node.publish_key("x")
@@ -174,7 +159,7 @@ def main() -> int:
         print("drone_control 需要在交互式终端中运行", file=sys.stderr)
         return 2
 
-    rclpy.init()
+    rospy.init_node("drone_control")
     node = DroneControl(args.speed, args.yaw_rate)
     old_settings = termios.tcgetattr(sys.stdin)
     try:
@@ -182,7 +167,7 @@ def main() -> int:
         print("按 T 起飞；W/S 前后  A/D 左右  U/I 升降  Q/E 旋转  L 降落", flush=True)
         tty.setcbreak(sys.stdin.fileno())
         flight_active = False
-        while rclpy.ok():
+        while not rospy.is_shutdown():
             ready, _, _ = select.select([sys.stdin], [], [], 0.05)
             key = sys.stdin.read(1).lower() if ready else "x"
             if key in ("\x03", "l"):
@@ -195,7 +180,6 @@ def main() -> int:
                     print(f"起飞失败: {exc}", file=sys.stderr, flush=True)
             elif flight_active:
                 node.publish_key(key)
-            rclpy.spin_once(node, timeout_sec=0.0)
         return 0
     except (KeyboardInterrupt, RuntimeError) as exc:
         if not isinstance(exc, KeyboardInterrupt):
@@ -204,8 +188,6 @@ def main() -> int:
     finally:
         termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old_settings)
         shutdown(node)
-        node.destroy_node()
-        rclpy.shutdown()
 
 
 if __name__ == "__main__":

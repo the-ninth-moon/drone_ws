@@ -1,41 +1,19 @@
-"""Threaded ROS 2 bridge for the web control panel.
-
-Owns the single ``rclpy`` node used by all server-side modules.  The node runs
-in a daemon thread with a ``MultiThreadedExecutor`` so that Flask (which blocks
-the main thread) and ROS 2 can coexist without one starving the other.
-
-Shared state is protected by a ``threading.Lock``; every public read / write
-method acquires it so that concurrent access from the HTTP request thread and
-the subscription callbacks is safe.
-
-The service-call helper (``_call`` / ``_call_async``) mirrors the pattern used in
-``tools/drone_control.py``.
-"""
+"""Threaded ROS 1 bridge for the web control panel."""
 
 from __future__ import annotations
 
 import threading
 import time
-from concurrent.futures import TimeoutError
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
-import rclpy
+import rospy
 from geometry_msgs.msg import TwistStamped
-from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
-from rclpy.node import Node
-from std_srvs.srv import SetBool, Trigger
-
-from drone_interfaces.msg import VehicleState
-from drone_interfaces.srv import Takeoff
 
 
 @dataclass
 class FlightSnapshot:
-    """Thread-safe snapshot of the latest flight state.
-
-    Updated by ``StateMonitor`` subscriptions and polled by Flask SSE endpoints.
-    """
+    """Thread-safe snapshot of the latest flight state."""
 
     connected: bool = False
     armed: bool = False
@@ -57,97 +35,65 @@ class FlightSnapshot:
 
 
 class RosBridge:
-    """Thin wrapper that starts and owns the ROS 2 background thread."""
+    """Thin wrapper that starts and owns the ROS 1 background thread."""
 
     def __init__(self) -> None:
-        self._node: Node | None = None
-        self._executor: MultiThreadedExecutor | None = None
+        self._node: Any = None
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
         self._shutdown_flag = threading.Event()
-        # Shared state — acquire this lock when reading or writing the snapshot.
         self._state_lock = threading.Lock()
         self._snapshot = FlightSnapshot()
-        # Publishers created lazily once the node is alive.
         self._cmd_vel_pub = None
         self._pub_lock = threading.Lock()
 
-    # ------------------------------------------------------------------
-    # Lifecycle
-    # ------------------------------------------------------------------
-
     def start(self) -> None:
-        """Launch the ROS 2 node in a daemon thread and block until ready."""
+        """Launch the ROS 1 node in a daemon thread and block until ready."""
         self._thread = threading.Thread(
             target=self._spin, name="drone-web-ros", daemon=True
         )
         self._thread.start()
         if not self._ready.wait(timeout=10.0):
-            raise RuntimeError("ROS 2 node did not become ready within 10 s")
+            raise RuntimeError("ROS 1 node did not become ready within 10 s")
 
     def _spin(self) -> None:
-        """Main entry-point for the background thread."""
-        rclpy.init()
-        self._node = Node("drone_web")
-        self._executor = MultiThreadedExecutor()
-        self._executor.add_node(self._node)
-        # Create publishers once the node exists.
+        rospy.init_node("drone_web", disable_signals=True)
+        self._node = True
         with self._pub_lock:
-            self._cmd_vel_pub = self._node.create_publisher(
-                TwistStamped, "/drone/cmd_vel", 10
+            self._cmd_vel_pub = rospy.Publisher(
+                "/drone/cmd_vel", TwistStamped, queue_size=10
             )
         self._ready.set()
-        try:
-            self._executor.spin()
-        except (ExternalShutdownException, KeyboardInterrupt):
-            pass
-        finally:
-            self._node.destroy_node()
-            if rclpy.ok():
-                rclpy.shutdown()
+        while not self._shutdown_flag.is_set() and not rospy.is_shutdown():
+            time.sleep(0.1)
 
     def shutdown(self) -> None:
-        """Stop the executor and join the background thread."""
         self._shutdown_flag.set()
-        if self._executor is not None:
-            self._executor.shutdown(timeout_sec=2.0)
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=3.0)
 
     @property
-    def node(self) -> Node | None:
-        """Return the live ROS 2 node (may be None before ``start()`` finishes)."""
+    def node(self) -> Any:
         return self._node
 
-    # ------------------------------------------------------------------
-    # Shared flight-state access
-    # ------------------------------------------------------------------
-
     def update_state(self, **kwargs: Any) -> None:
-        """Update one or more fields of the shared flight snapshot (thread-safe)."""
         with self._state_lock:
             for key, value in kwargs.items():
                 if hasattr(self._snapshot, key):
                     setattr(self._snapshot, key, value)
 
     def get_state(self) -> FlightSnapshot:
-        """Return a copy of the latest flight snapshot (thread-safe)."""
         with self._state_lock:
             return FlightSnapshot(**self._snapshot.__dict__)
-
-    # ------------------------------------------------------------------
-    # Velocity publishing
-    # ------------------------------------------------------------------
 
     def publish_velocity(
         self, x: float = 0.0, y: float = 0.0, z: float = 0.0, yaw: float = 0.0
     ) -> None:
-        """Publish a ``TwistStamped`` to ``/drone/cmd_vel`` (thread-safe)."""
         with self._pub_lock:
-            if self._cmd_vel_pub is None or self._node is None:
+            if self._cmd_vel_pub is None or not self._node:
                 return
             msg = TwistStamped()
-            msg.header.stamp = self._node.get_clock().now().to_msg()
+            msg.header.stamp = rospy.Time.now()
             msg.header.frame_id = "base_link"
             msg.twist.linear.x = float(x)
             msg.twist.linear.y = float(y)
@@ -156,12 +102,7 @@ class RosBridge:
             self._cmd_vel_pub.publish(msg)
 
     def stop_velocity(self) -> None:
-        """Convenience wrapper that publishes a zero-velocity command."""
         self.publish_velocity(0.0, 0.0, 0.0, 0.0)
-
-    # ------------------------------------------------------------------
-    # Service helpers (mirrors ``tools/drone_control.py``)
-    # ------------------------------------------------------------------
 
     def call_service(
         self,
@@ -170,31 +111,17 @@ class RosBridge:
         request: Any,
         timeout: float = 10.0,
     ) -> tuple[bool, str]:
-        """Synchronous service call with timeout.
-
-        Returns ``(success, message)`` for simple services (SetBool, Trigger)
-        and ``(accepted, message)`` for Takeoff.
-        """
-        node = self._node
-        if node is None:
-            return False, "ROS 2 node is not ready"
-        client = node.create_client(service_type, name)
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and rclpy.ok():
-            if client.wait_for_service(timeout_sec=0.5):
-                break
-            time.sleep(0.05)
-        else:
+        if not self._node:
+            return False, "ROS 1 node is not ready"
+        try:
+            rospy.wait_for_service(name, timeout=timeout)
+        except rospy.ROSException:
             return False, f"service unavailable: {name}"
-
-        future = client.call_async(request)
-        deadline = time.monotonic() + timeout
-        while not future.done() and time.monotonic() < deadline and rclpy.ok():
-            time.sleep(0.05)
-        if not future.done() or future.result() is None:
-            return False, f"service timed out: {name}"
-        result = future.result()
-        # Inspect the result type to return the right tuple.
+        proxy = rospy.ServiceProxy(name, service_type)
+        try:
+            result = proxy(request)
+        except rospy.ServiceException as exc:
+            return False, f"service call failed ({name}): {exc}"
         if hasattr(result, "accepted"):
             return result.accepted, result.message
         if hasattr(result, "success"):
@@ -207,12 +134,8 @@ class RosBridge:
         label: str,
         timeout: float = 30.0,
     ) -> bool:
-        """Block until *predicate* matches the shared snapshot or timeout.
-
-        Returns ``True`` when the condition is met, ``False`` on timeout.
-        """
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and rclpy.ok():
+        while time.monotonic() < deadline and not rospy.is_shutdown():
             if predicate(self.get_state()):
                 return True
             time.sleep(0.1)

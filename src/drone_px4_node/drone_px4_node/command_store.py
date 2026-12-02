@@ -1,5 +1,7 @@
 """Thread-safe latest velocity command storage and timeout policy."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 import threading
 import time

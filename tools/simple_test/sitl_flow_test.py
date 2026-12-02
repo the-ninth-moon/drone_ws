@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
-"""Run a deterministic SITL takeoff/velocity/yaw/land regression flow."""
+"""Run a deterministic SITL takeoff/velocity/yaw/land regression flow (ROS 1)."""
+
+from __future__ import annotations
 
 import argparse
 import math
 import sys
 import time
 
-import rclpy
+import rospy
 from geometry_msgs.msg import TwistStamped
 from nav_msgs.msg import Odometry
-from rclpy.node import Node
-from std_srvs.srv import SetBool, Trigger
+from std_srvs.srv import SetBool, SetBoolRequest, Trigger, TriggerRequest
 
 from drone_interfaces.msg import VehicleState
-from drone_interfaces.srv import Takeoff
+from drone_interfaces.srv import Takeoff, TakeoffRequest
 
 
-class FlowTest(Node):
+class FlowTest:
     def __init__(self):
-        super().__init__("sitl_flow_test")
         self.state = None
         self.odom = None
-        self.create_subscription(VehicleState, "/drone/state", self._state, 10)
-        self.create_subscription(Odometry, "/drone/telemetry/odometry", self._odom, 10)
-        self.cmd_pub = self.create_publisher(TwistStamped, "/drone/cmd_vel", 10)
+        self._state_sub = rospy.Subscriber("/drone/state", VehicleState, self._state, queue_size=10)
+        self._odom_sub = rospy.Subscriber("/drone/telemetry/odometry", Odometry, self._odom, queue_size=10)
+        self.cmd_pub = rospy.Publisher("/drone/cmd_vel", TwistStamped, queue_size=10)
 
     def _state(self, msg):
         self.state = msg
@@ -32,79 +32,75 @@ class FlowTest(Node):
         self.odom = msg
 
     def wait_service(self, service_type, name):
-        client = self.create_client(service_type, name)
-        deadline = time.monotonic() + 20.0
-        while time.monotonic() < deadline and rclpy.ok():
-            if client.wait_for_service(timeout_sec=0.5):
-                return client
-            rclpy.spin_once(self, timeout_sec=0.1)
-        raise RuntimeError(f"service unavailable: {name}")
+        try:
+            rospy.wait_for_service(name, timeout=20.0)
+        except rospy.ROSException as exc:
+            raise RuntimeError(f"service unavailable: {name}") from exc
+        return name, rospy.ServiceProxy(name, service_type)
 
     def call(self, client, request, timeout=10.0):
-        future = client.call_async(request)
-        deadline = time.monotonic() + timeout
-        while not future.done() and time.monotonic() < deadline and rclpy.ok():
-            rclpy.spin_once(self, timeout_sec=0.05)
-        if not future.done() or future.result() is None:
-            raise RuntimeError(f"service call timed out: {client.srv_name}")
-        return future.result()
+        name, proxy = client
+        try:
+            return proxy(request)
+        except rospy.ServiceException as exc:
+            raise RuntimeError(f"service call failed: {name}: {exc}") from exc
 
     def publish_velocity(self, x, yaw_rate, duration):
         start = time.monotonic()
-        while time.monotonic() - start < duration and rclpy.ok():
+        while time.monotonic() - start < duration and not rospy.is_shutdown():
             message = TwistStamped()
-            message.header.stamp = self.get_clock().now().to_msg()
+            message.header.stamp = rospy.Time.now()
             message.header.frame_id = "base_link"
             message.twist.linear.x = x
             message.twist.angular.z = yaw_rate
             self.cmd_pub.publish(message)
-            rclpy.spin_once(self, timeout_sec=0.05)
+            time.sleep(0.05)
         self.cmd_pub.publish(TwistStamped())
 
     def wait_state(self, predicate, label, timeout=20.0):
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and rclpy.ok():
+        while time.monotonic() < deadline and not rospy.is_shutdown():
             if self.state and predicate(self.state):
                 return
-            rclpy.spin_once(self, timeout_sec=0.1)
+            time.sleep(0.1)
         raise RuntimeError(f"state timeout: {label}")
 
     def wait_odom(self, timeout=10.0):
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and rclpy.ok():
+        while time.monotonic() < deadline and not rospy.is_shutdown():
             if self.odom:
                 return self.odom
-            rclpy.spin_once(self, timeout_sec=0.1)
+            time.sleep(0.1)
         raise RuntimeError("odometry timeout")
 
     def wait_odom_update(self, previous, timeout=10.0):
         previous_stamp = (
-            previous.header.stamp.sec,
-            previous.header.stamp.nanosec,
+            previous.header.stamp.secs,
+            previous.header.stamp.nsecs,
         )
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and rclpy.ok():
+        while time.monotonic() < deadline and not rospy.is_shutdown():
             if self.odom:
                 current_stamp = (
-                    self.odom.header.stamp.sec,
-                    self.odom.header.stamp.nanosec,
+                    self.odom.header.stamp.secs,
+                    self.odom.header.stamp.nsecs,
                 )
                 if current_stamp != previous_stamp:
                     return self.odom
-            rclpy.spin_once(self, timeout_sec=0.05)
+            time.sleep(0.05)
         raise RuntimeError("odometry update timeout")
 
     def arm_when_ready(self, client, timeout=30.0):
-        request = SetBool.Request()
+        request = SetBoolRequest()
         request.data = True
         deadline = time.monotonic() + timeout
         last_message = "unknown"
-        while time.monotonic() < deadline and rclpy.ok():
+        while time.monotonic() < deadline and not rospy.is_shutdown():
             result = self.call(client, request, timeout=5.0)
             if result.success:
                 return
             last_message = result.message
-            rclpy.spin_once(self, timeout_sec=1.0)
+            time.sleep(1.0)
         raise RuntimeError(f"arm rejected: {last_message}")
 
     @staticmethod
@@ -121,7 +117,7 @@ def main():
     parser.add_argument("--yaw-rate", type=float, default=0.5)
     parser.add_argument("--yaw-seconds", type=float, default=2.0)
     args = parser.parse_args()
-    rclpy.init()
+    rospy.init_node("sitl_flow_test")
     node = FlowTest()
     land = None
     try:
@@ -134,18 +130,21 @@ def main():
         node.arm_when_ready(arm)
         node.wait_state(lambda state: state.armed, "armed")
 
-        request = Takeoff.Request()
+        request = TakeoffRequest()
         request.altitude_m = args.altitude
         result = node.call(takeoff, request, timeout=15.0)
         if not result.accepted:
             raise RuntimeError(f"takeoff rejected: {result.message}")
         node.wait_state(lambda state: state.in_air, "in_air", timeout=30.0)
-        # Let PX4 finish the vertical takeoff transition before changing to Offboard.
-        deadline = time.monotonic() + 3.0
-        while time.monotonic() < deadline and rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=0.1)
+        altitude_threshold = args.altitude - max(0.2, args.altitude * 0.15)
+        node.wait_state(
+            lambda state: state.relative_altitude_m >= altitude_threshold,
+            f"altitude >= {altitude_threshold:.1f}m",
+            timeout=30.0,
+        )
+        time.sleep(1.0)
 
-        request = SetBool.Request()
+        request = SetBoolRequest()
         request.data = True
         result = node.call(offboard, request)
         if not result.success:
@@ -159,9 +158,6 @@ def main():
             after_forward.pose.pose.position.x - before_forward.pose.pose.position.x,
             after_forward.pose.pose.position.y - before_forward.pose.pose.position.y,
         )
-        # SITL acceleration and estimator settling make the traveled distance
-        # lower than speed * duration.  Require clear movement while keeping
-        # this regression tolerant of physics/backend timing differences.
         minimum_displacement = max(0.15, abs(args.forward_speed * args.forward_seconds) * 0.05)
         if displacement < minimum_displacement:
             raise RuntimeError(
@@ -183,12 +179,12 @@ def main():
         )
         node.wait_state(lambda state: state.connected, "connected after motion")
 
-        result = node.call(land, Trigger.Request(), timeout=15.0)
+        result = node.call(land, TriggerRequest(), timeout=15.0)
         if not result.success:
             raise RuntimeError(f"land rejected: {result.message}")
         node.wait_state(lambda state: state.landed, "landed", timeout=40.0)
 
-        request = SetBool.Request()
+        request = SetBoolRequest()
         request.data = False
         result = node.call(arm, request)
         if not result.success:
@@ -199,16 +195,12 @@ def main():
         print(f"SITL_FLOW_FAIL: {exc}", file=sys.stderr)
         return 1
     finally:
-        # Never leave the simulated vehicle airborne when a diagnostic
-        # assertion fails.  The normal path already lands explicitly.
-        if land is not None and node.state and node.state.in_air and rclpy.ok():
+        if land is not None and node.state and node.state.in_air and not rospy.is_shutdown():
             try:
-                node.call(land, Trigger.Request(), timeout=15.0)
+                node.call(land, TriggerRequest(), timeout=15.0)
                 node.wait_state(lambda state: state.landed, "cleanup landed", timeout=40.0)
             except Exception as cleanup_error:  # noqa: BLE001
                 print(f"SITL cleanup warning: {cleanup_error}", file=sys.stderr)
-        node.destroy_node()
-        rclpy.shutdown()
 
 
 if __name__ == "__main__":

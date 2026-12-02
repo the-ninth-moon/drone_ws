@@ -1,122 +1,63 @@
 # PX4 软件在环仿真（SITL）使用说明
 
-> **平台**: Jetson Orin Nano Super (ARM64) · Ubuntu 22.04 · ROS2 Humble  
-> **PX4**: v1.14.3 · **模拟器**: Gazebo Garden (gz-sim7)  
-> **深度相机**: 320×240 RGB + Depth
+> **平台**: Jetson Orin NX (ARM64) · Ubuntu 20.04 · **ROS 1 Noetic**  
+> **PX4**: v1.14.3 · **模拟器**: Gazebo Classic 11 (`gzserver` / `iris`)
 
 ---
 
-## 目录结构
+## 机载仿真目录结构
 
-```
-/home/nvidia/PX4/
-├── PX4-Autopilot/                     # PX4 v1.14 飞控源码 (已编译)
-│   ├── build/px4_sitl_default/        # SITL 编译产物
-│   └── Tools/simulation/gz/models/    # Gazebo 模型
-├── PX4-gazebo-models/                 # Gazebo 扩展模型
-├── ros2_ws/                           # ROS2 工作空间
-│   ├── src/
-│   │   ├── px4_msgs/                  # PX4 ROS2 消息定义
-│   │   └── gz_camera_bridge/          # 相机 → ROS2 桥接 (自定义 C++ 实现)
-│   └── install/
-├── run_sitl_with_camera.sh            # ★ 一键启动 (PX4 + 深度相机 + ROS2)
-├── start_sitl.sh                      # 基础 SITL (无相机, 省内存)
-├── stop_sitl.sh                       # 停止所有
-└── PX4使用说明.md
+```text
+/home/nvidia/PX4/PX4-Autopilot/
+├── build/px4_sitl_default/bin/px4                       # PX4 v1.14.3 SITL 可执行文件
+├── Tools/simulation/gazebo-classic/setup_gazebo.bash    # Gazebo Classic 环境变量脚本
+└── Tools/simulation/gazebo-classic/sitl_gazebo-classic/
+    ├── models/iris/iris.sdf                             # 默认四旋翼仿真模型
+    └── worlds/empty.world                               # 默认仿真世界
 ```
 
 ---
 
-## 快速启动
-
-### 带深度相机（推荐）
+## 快速启动与停止
 
 ```bash
-cd ~/PX4
-./run_sitl_with_camera.sh
+cd ~/drone_ws
+source /opt/ros/noetic/setup.bash
+source devel/setup.bash
+
+# 一键无头启动 Gazebo Classic + PX4 SITL + drone_px4_node
+HEADLESS=1 ./run_sim.sh
+
+# 另一终端启动 UDP Control Protocol v2.1 代理（对接地面 Hub）
+./start_connect_server
+
+# 停止并清理全部仿真进程与陈旧 socket/锁文件
+./stop_sim.sh
 ```
 
-一条命令完成：启动 PX4 → 加载 x500+深度相机 → 桥接相机数据到 ROS2。
+如需图形界面可在具备 `DISPLAY` 环境下设置 `HEADLESS=0 ./run_sim.sh`。
 
-| ROS2 话题 | 内容 |
-|-----------|------|
-| `/camera/gazebo/color` | RGB 彩色图像 (320×240) |
-| `/camera/gazebo/depth` | 深度图像 (320×240) |
+---
 
-### 基础 SITL（无相机, 省资源）
+## 协议 v2.1 实飞/SITL 关键特性说明
+
+1. **起降超时声明（`B418`）**：PX4 在真实气动/地面效应下起飞（至 2.5–5 m）与降落触地锁桨常超过 8 秒。本工作区在 `tools/drone_client/config*.yaml` 为 `takeoff` 和 `land` 声明了 `timeout_ms: 30000`，Hub 会按该声明值跟踪离散动作结果，避免 8 s 误报 `RESULT_UNKNOWN`。
+2. **四态飞行阶段（`state.facts.flight_phase`）**：`drone_px4_node` 直接订阅 MAVSDK `telemetry.LandedState`，通过 `VehicleState.flight_phase` 向代理上报 `"ground"` / `"taking_off"` / `"airborne"` / `"landing"`，消除 PX4 降落阶段 `in_air` 先变 `false` 导致的落地误判与过渡态并发竞态。
+3. **航点高度安全包络（`capabilities.goto.relative_altitude_m`）**：默认限值为 `[0.5, 30.0]` m（可根据场地调整），超限目标直接返回 `result{rejected, OUT_OF_RANGE}`，不做静默裁剪（`B417`）。
+4. **速度通道平稳准入门控**：进入 Offboard 速度控制要求飞控状态新鲜、已解锁、已离地、无已知 failsafe 且竖直速度连续 `500 ms` 稳定在 `±0.35 m/s` 内。
+
+---
+
+## 常用检查与命令行操作
 
 ```bash
-cd ~/PX4
-./start_sitl.sh
+# 查看 ROS 1 话题与实时飞行阶段
+rostopic list | grep '^/drone/'
+rostopic echo /drone/state
+
+# 在 pxh 控制台（或 QGC UDP 14550）也可手动观察状态
 ```
 
----
-
-## 飞行控制
-
-### 起飞高度验收
-
-UDP Control Protocol V1 将请求高度作为起飞轨迹目标和验收指标，但不把它作为
-速度控制的硬门槛。进入速度控制要求飞控状态新鲜、已解锁、已离地、没有**已知**
-failsafe，并且竖直速度连续 500 ms 稳定在 ±0.35 m/s 内。这避免气压、高度估计
-或 PX4 保持高度的少量偏差使实机永久失去操控，同时也不会在明显爬升或下降时
-接管速度控制。
-
-PX4 的 `NAV_MC_ALT_RAD` 仍会影响其自身对 Auto Takeoff 的完成判定；本仓库的
-`sitl.yaml` 只在仿真中把该参数设为 `0.2` m。实机配置不会被程序修改，交付/台架
-验收前仍须记录请求高度与实际遥测高度的偏差。
-
-启动后在 PX4 命令行 `pxh>` 中：
-
-```bash
-commander takeoff       # 解锁起飞
-commander land          # 降落
-commander mode posctl   # 切换 Position 模式
-```
-
-也支持通过 QGroundControl (UDP 14550) 操控。
-
----
-
-## 查看相机数据
-
-```bash
-source /opt/ros/humble/setup.bash
-source ~/PX4/ros2_ws/install/setup.bash
-
-# 话题列表
-ros2 topic list | grep camera
-
-# 频率 (RGB)
-ros2 topic hz /camera/gazebo/color
-
-# 查看一帧深度数据
-ros2 topic echo --once /camera/gazebo/depth | head -10
-```
-
----
-
-## 停止
-
-```bash
-cd ~/PX4
-./stop_sitl.sh
-```
-
----
-
-## 端口
-
-| 用途 | 端口 |
-|------|------|
-| MAVLink (QGC地面站) | UDP 14550 |
-| Gazebo Transport (相机桥接) | TCP 127.0.0.1 动态端口 |
-
----
-
-## 注意事项
-
-- Jetson 仅 3.5GB RAM，默认 headless 模式，无 Gazebo GUI
-- `ros_gz_bridge` 在 ARM64 上有兼容性 bug，使用自定义 C++ 桥接 `gz_camera_bridge` 替代
-- 相机分辨率降为 320×240 以保障 Jetson 上的帧率
-- 深度相机模型内联在 `x500_depth/model.sdf` 中，不依赖外部模型文件
+- MAVLink 地面站（QGroundControl）：UDP `14550`
+- MAVSDK 机载接入端口：UDP `14540`
+- `drone_client` UDP Control Protocol v2.1 默认端口：本地 `8090` <-> Hub `8081`

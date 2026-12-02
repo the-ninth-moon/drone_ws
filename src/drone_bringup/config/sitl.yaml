@@ -1,10 +1,8 @@
-drone_px4_node:
-  ros__parameters:
-    connection_uri: "udpin://0.0.0.0:14540"
-    command_timeout_s: 0.3
-    max_speed_m_s: 3.0
-    max_yaw_rate_rad_s: 1.5
-    simulation: true
-    # PX4 otherwise considers a 2 m takeoff complete up to 0.8 m early.
-    # V1 waits until the requested relative altitude is actually reached.
-    sitl_takeoff_altitude_acceptance_m: 0.2
+connection_uri: "udpin://0.0.0.0:14540"
+command_timeout_s: 0.3
+max_speed_m_s: 3.0
+max_yaw_rate_rad_s: 1.5
+simulation: true
+# PX4 otherwise considers a 2 m takeoff complete up to 0.8 m early.
+# V1 waits until the requested relative altitude is actually reached.
+sitl_takeoff_altitude_acceptance_m: 0.25

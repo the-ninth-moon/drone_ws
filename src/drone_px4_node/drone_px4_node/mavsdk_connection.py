@@ -1,5 +1,7 @@
 """Owns the MAVSDK System and its asyncio event loop."""
 
+from __future__ import annotations
+
 import asyncio
 import logging
 import threading

@@ -1,17 +1,22 @@
-# colcon 构建产物
+# catkin / ROS 1 构建产物
 build/
+devel/
 install/
 log/
+logs/
+.catkin_workspace
+src/CMakeLists.txt
 
-# 本地旧实现归档；仅保留在当前工作区，不提交新架构仓库。
+# 本地旧实现归档；仅保留在独立归档分支
 archive/
 
-# Python
+# Python / pytest
 __pycache__/
 *.pyc
 *.pyo
 *.egg-info/
 dist/
+.pytest_cache/
 
 # IDE
 .idea/
@@ -25,12 +30,9 @@ dist/
 *.a
 *.so
 
-# 环境
+# 环境与日志
 .env
 *.log
-
-# colcon
-symlink_install_manifest.txt
 
 # grpc 生成代码
 *_pb2.py

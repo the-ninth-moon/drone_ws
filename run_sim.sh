@@ -4,71 +4,80 @@ set -Ee -o pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PX4_ROOT="${PX4_ROOT:-/home/nvidia/PX4}"
 PX4_INSTANCE="${PX4_INSTANCE:-0}"
-HEADLESS="${HEADLESS:-0}"
+HEADLESS="${HEADLESS:-1}"
 CONNECTION_URI="${CONNECTION_URI:-udpin://0.0.0.0:14540}"
 LOG_DIR="${LOG_DIR:-/tmp/drone_px4}"
-PX4_MODEL_PATH="${PX4_MODEL_PATH:-}"
-PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500}"
-# Keep local SITL separate from a real vehicle's ROS graph on this computer.
-# The V1 agent launcher uses the same default.
-SITL_ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID:-42}"
+PX4_SIM_MODEL_NAME="${PX4_SIM_MODEL_NAME:-iris}"
+PX4_SIM_WORLD="${PX4_SIM_WORLD:-empty}"
+PX4_SIM_MODEL="gazebo-classic_${PX4_SIM_MODEL_NAME}"
+
 PX4_AUTOPILOT_DIR="${PX4_ROOT}/PX4-Autopilot"
 PX4_BUILD_DIR="${PX4_AUTOPILOT_DIR}/build/px4_sitl_default"
 PX4_BIN="${PX4_BUILD_DIR}/bin/px4"
+PX4_ROOTFS="${PX4_BUILD_DIR}/rootfs"
 PX4_SOCKET="/tmp/px4-sock-${PX4_INSTANCE}"
-mkdir -p "${LOG_DIR}"
+SETUP_GAZEBO="${PX4_AUTOPILOT_DIR}/Tools/simulation/gazebo-classic/setup_gazebo.bash"
+MODELS_DIR="${PX4_AUTOPILOT_DIR}/Tools/simulation/gazebo-classic/sitl_gazebo-classic/models"
+WORLDS_DIR="${PX4_AUTOPILOT_DIR}/Tools/simulation/gazebo-classic/sitl_gazebo-classic/worlds"
+MODEL_SDF="${MODELS_DIR}/${PX4_SIM_MODEL_NAME}/${PX4_SIM_MODEL_NAME}.sdf"
+WORLD_PATH="${WORLDS_DIR}/${PX4_SIM_WORLD}.world"
+
+mkdir -p "${LOG_DIR}" "${PX4_ROOTFS}"
+export PYTHONUNBUFFERED=1
 export ROS_LOG_DIR="${ROS_LOG_DIR:-${LOG_DIR}/ros}"
 mkdir -p "${ROS_LOG_DIR}"
-export ROS_DOMAIN_ID="${SITL_ROS_DOMAIN_ID}"
-export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
 
-source /opt/ros/humble/setup.bash
-source "${ROOT_DIR}/install/setup.bash"
+source /opt/ros/noetic/setup.bash
+source "${ROOT_DIR}/devel/setup.bash"
 set -u
 
-if [[ ! -x "${PX4_BIN}" || ! -f "${PX4_BUILD_DIR}/rootfs/gz_env.sh" ]]; then
-  echo "PX4 SITL build not found: ${PX4_BIN}" >&2
+if [[ ! -x "${PX4_BIN}" || ! -f "${SETUP_GAZEBO}" ]]; then
+  echo "PX4 SITL Gazebo Classic build not found: ${PX4_BIN}" >&2
+  exit 2
+fi
+if [[ ! -f "${MODEL_SDF}" ]]; then
+  echo "PX4 Gazebo Classic model not found: ${MODEL_SDF}" >&2
+  exit 2
+fi
+if [[ ! -f "${WORLD_PATH}" ]]; then
+  echo "PX4 Gazebo Classic world not found: ${WORLD_PATH}" >&2
+  exit 2
+fi
+if pgrep -x gzserver >/dev/null 2>&1; then
+  echo "gzserver is already running; run ${ROOT_DIR}/stop_sim.sh first" >&2
   exit 2
 fi
 
-# In this PX4/Gazebo Garden setup the motor plugins must use the concrete
-# model instance namespace.  The camera experiment changed this to the
-# literal ``__model__`` token, which left the vehicle on the ground while the
-# motor topic still reported commands.  Validate the stock model before
-# spawning background processes so the error is immediate and visible.
-if [[ "${PX4_INSTANCE}" == "0" && "${PX4_SIM_MODEL}" == "gz_x500" ]]; then
-  MODEL_SDF="${PX4_MODEL_PATH:-${PX4_AUTOPILOT_DIR}/Tools/simulation/gz/models}/x500/model.sdf"
-  if [[ ! -f "${MODEL_SDF}" ]]; then
-    echo "PX4 x500 model not found: ${MODEL_SDF}" >&2
-    exit 2
-  fi
-  if ! grep -q '<robotNamespace>x500_0</robotNamespace>' "${MODEL_SDF}"; then
-    echo "PX4 x500 model namespace is invalid; expected x500_0 in ${MODEL_SDF}" >&2
-    echo "Restore the base model before running run_sim.sh (camera model is separate)." >&2
-    exit 2
-  fi
-fi
-
-# PX4 uses a local instance socket to prevent duplicate SITL instances. A
-# forced/aborted launch can leave that socket behind even though no PX4
-# process owns it; remove only that provably stale case.
 if [[ -S "${PX4_SOCKET}" ]] && command -v fuser >/dev/null 2>&1 \
     && ! fuser "${PX4_SOCKET}" >/dev/null 2>&1; then
   echo "Removing stale PX4 instance socket: ${PX4_SOCKET}" >&2
   rm -f "${PX4_SOCKET}"
 fi
+PX4_LOCK="/tmp/px4_lock-${PX4_INSTANCE}"
+if [[ -f "${PX4_LOCK}" ]] && ! pgrep -x "px4" >/dev/null 2>&1; then
+  rm -f "${PX4_LOCK}"
+fi
+
+GZSERVER_PID=""
+GZCLIENT_PID=""
+PX4_PID=""
+NODE_PID=""
 
 cleanup() {
   set +e
-  [[ -n "${NODE_PID:-}" ]] && kill -INT "${NODE_PID}" 2>/dev/null
+  [[ -n "${NODE_PID}" ]] && kill -INT "${NODE_PID}" 2>/dev/null
   for _ in $(seq 1 10); do
-    [[ -n "${NODE_PID:-}" ]] && kill -0 "${NODE_PID}" 2>/dev/null || break
+    [[ -n "${NODE_PID}" ]] && kill -0 "${NODE_PID}" 2>/dev/null || break
     sleep 1
   done
-  [[ -n "${NODE_PID:-}" ]] && kill "${NODE_PID}" 2>/dev/null
-  [[ -n "${PX4_PID:-}" ]] && kill "${PX4_PID}" 2>/dev/null
-  wait "${NODE_PID:-}" 2>/dev/null
-  wait "${PX4_PID:-}" 2>/dev/null
+  [[ -n "${NODE_PID}" ]] && kill "${NODE_PID}" 2>/dev/null
+  [[ -n "${PX4_PID}" ]] && kill "${PX4_PID}" 2>/dev/null
+  [[ -n "${GZCLIENT_PID}" ]] && kill "${GZCLIENT_PID}" 2>/dev/null
+  [[ -n "${GZSERVER_PID}" ]] && kill "${GZSERVER_PID}" 2>/dev/null
+  wait "${NODE_PID}" 2>/dev/null
+  wait "${PX4_PID}" 2>/dev/null
+  wait "${GZCLIENT_PID}" 2>/dev/null
+  wait "${GZSERVER_PID}" 2>/dev/null
   if [[ -S "${PX4_SOCKET}" ]] && command -v fuser >/dev/null 2>&1 \
       && ! fuser "${PX4_SOCKET}" >/dev/null 2>&1; then
     rm -f "${PX4_SOCKET}"
@@ -76,41 +85,67 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "Starting PX4 SITL (instance ${PX4_INSTANCE}, ROS domain ${ROS_DOMAIN_ID})"
-(
-  export GZ_SIM_RESOURCE_PATH="${GZ_SIM_RESOURCE_PATH:-}"
-  source "${PX4_BUILD_DIR}/rootfs/gz_env.sh"
-  # The camera workspace adds an external x500 model with the same model name.
-  # It has a different actuator/plugin layout and can make the stock PX4 x500
-  # spin motors without producing stable thrust.  The base SITL must resolve
-  # x500 from PX4's own model directory only.
-  MODEL_PATH="${PX4_MODEL_PATH:-${PX4_GZ_MODELS}}"
-  export GZ_SIM_RESOURCE_PATH="${MODEL_PATH}:${PX4_GZ_WORLDS}"
-  export PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
-  export PX4_SIM_MODEL
-  # PX4 starts the Gazebo GUI when HEADLESS is unset.  The old external
-  # launcher treated HEADLESS=0 as still enabled, so launch PX4 directly.
-  if [[ "${HEADLESS}" == "1" ]]; then
-    export HEADLESS=1
-  else
-    unset HEADLESS
+export GAZEBO_MODEL_DATABASE_URI="${GAZEBO_MODEL_DATABASE_URI:-}"
+export GAZEBO_PLUGIN_PATH="${GAZEBO_PLUGIN_PATH:-}"
+export GAZEBO_MODEL_PATH="${GAZEBO_MODEL_PATH:-}"
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+set +u
+source "${SETUP_GAZEBO}" "${PX4_AUTOPILOT_DIR}" "${PX4_BUILD_DIR}"
+set -u
+export PX4_SIM_MODEL
+export PX4_SIM_WORLD
+
+echo "Starting Gazebo Classic server (${PX4_SIM_WORLD}.world)"
+gzserver "${WORLD_PATH}" >"${LOG_DIR}/gzserver.log" 2>&1 &
+GZSERVER_PID=$!
+
+SPAWNED=0
+for _ in $(seq 1 30); do
+  if ! kill -0 "${GZSERVER_PID}" 2>/dev/null; then
+    echo "gzserver exited; see ${LOG_DIR}/gzserver.log" >&2
+    exit 1
   fi
-  cd "${PX4_AUTOPILOT_DIR}"
-  exec "${PX4_BIN}" -i "${PX4_INSTANCE}" -w "${PX4_BUILD_DIR}"
-) \
-  > >(sed -u -e 's/\r/\n/g' -e '/pxh>/d' >>"${LOG_DIR}/px4.log") 2>&1 &
+  if timeout 3 gz topic -l 2>/dev/null | grep -q "/factory"; then
+    timeout 5 gz model --verbose --spawn-file="${MODEL_SDF}" --model-name="${PX4_SIM_MODEL_NAME}" -x 0 -y 0 -z 0.2 >>"${LOG_DIR}/gzserver.log" 2>&1 || true
+    if timeout 3 gz model --info -m "${PX4_SIM_MODEL_NAME}" >/dev/null 2>&1; then
+      SPAWNED=1
+      break
+    fi
+  fi
+  sleep 1
+done
+if [[ "${SPAWNED}" != "1" ]]; then
+  echo "Timed out spawning ${PX4_SIM_MODEL_NAME} in Gazebo Classic; see ${LOG_DIR}/gzserver.log" >&2
+  exit 1
+fi
+
+if [[ "${HEADLESS}" == "0" && -n "${DISPLAY:-}" ]]; then
+  echo "Starting Gazebo Classic GUI"
+  gzclient --gui-client-plugin libgazebo_user_camera_plugin.so >"${LOG_DIR}/gzclient.log" 2>&1 &
+  GZCLIENT_PID=$!
+fi
+
+echo "Starting PX4 SITL (instance ${PX4_INSTANCE}, model ${PX4_SIM_MODEL})"
+(
+  cd "${PX4_ROOTFS}"
+  exec "${PX4_BIN}" -i "${PX4_INSTANCE}" -d "${PX4_BUILD_DIR}/etc"
+) > >(sed -u -e 's/\r/\n/g' -e '/pxh>/d' >"${LOG_DIR}/px4.log") 2>&1 &
 PX4_PID=$!
 
 echo "Starting drone_px4_node (${CONNECTION_URI})"
-ros2 run drone_px4_node drone_px4_node --ros-args \
-  --params-file "${ROOT_DIR}/src/drone_bringup/config/sitl.yaml" \
-  -p connection_uri:="${CONNECTION_URI}" \
+roslaunch drone_bringup drone_px4.launch \
+  config:="${ROOT_DIR}/src/drone_bringup/config/sitl.yaml" \
+  connection_uri:="${CONNECTION_URI}" \
   >"${LOG_DIR}/drone_px4_node.log" 2>&1 &
 NODE_PID=$!
 
-echo "Waiting for PX4 MAVLink connection (Gazebo GUI: HEADLESS=${HEADLESS})..."
+echo "Waiting for PX4 MAVLink connection (HEADLESS=${HEADLESS})..."
 CONNECTED=0
 for _ in $(seq 1 90); do
+  if ! kill -0 "${GZSERVER_PID}" 2>/dev/null; then
+    echo "gzserver exited; see ${LOG_DIR}/gzserver.log" >&2
+    exit 1
+  fi
   if ! kill -0 "${PX4_PID}" 2>/dev/null; then
     echo "PX4 SITL exited; see ${LOG_DIR}/px4.log" >&2
     exit 1
@@ -119,7 +154,8 @@ for _ in $(seq 1 90); do
     echo "drone_px4_node exited; see ${LOG_DIR}/drone_px4_node.log" >&2
     exit 1
   fi
-  if grep -q "connected to ${CONNECTION_URI}" "${LOG_DIR}/drone_px4_node.log" 2>/dev/null; then
+  if grep -q "connected to ${CONNECTION_URI}" "${LOG_DIR}/drone_px4_node.log" 2>/dev/null \
+      || grep -q "connected to ${CONNECTION_URI}" "${ROS_LOG_DIR}/latest/rosout.log" 2>/dev/null; then
     CONNECTED=1
     break
   fi
@@ -128,7 +164,7 @@ done
 if [[ "${CONNECTED}" != "1" ]]; then
   echo "Still waiting for PX4 MAVLink; inspect ${LOG_DIR}/drone_px4_node.log" >&2
 else
-  echo "PX4 MAVLink connected; ROS 2 interfaces are ready"
+  echo "PX4 MAVLink connected; ROS 1 interfaces are ready"
 fi
 
 wait "${NODE_PID}"

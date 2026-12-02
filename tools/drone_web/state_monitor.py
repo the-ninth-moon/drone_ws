@@ -1,16 +1,13 @@
-"""Subscribe to ROS telemetry and update the shared ``RosBridge`` snapshot.
-
-Callbacks fire on the executor's thread; the bridge serialises access with
-its internal lock so the Flask thread always sees a consistent view.
-"""
+"""Subscribe to ROS 1 telemetry and update the shared ``RosBridge`` snapshot."""
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
+import rospy
 from drone_interfaces.msg import VehicleState
 from nav_msgs.msg import Odometry
-from rclpy.node import Node
 from sensor_msgs.msg import BatteryState
 
 from .ros_bridge import RosBridge
@@ -23,33 +20,20 @@ class StateMonitor:
 
     def __init__(self, bridge: RosBridge) -> None:
         self._bridge = bridge
+        self._subs: list[Any] = []
 
-    def attach(self, node: Node) -> None:
-        """Create subscriptions on *node*.
-
-        Must be called after ``bridge.start()`` so the node exists.  This
-        method is idempotent — calling it a second time is a no-op.
-        """
+    def attach(self, node: Any) -> None:
         if not node:
             _logger.warning("StateMonitor.attach() called with no node")
             return
-        node.create_subscription(
-            VehicleState, "/drone/state", self._on_state, 10
-        )
-        node.create_subscription(
-            Odometry, "/drone/telemetry/odometry", self._on_odometry, 10
-        )
-        node.create_subscription(
-            BatteryState, "/drone/telemetry/battery", self._on_battery, 10
-        )
+        self._subs = [
+            rospy.Subscriber("/drone/state", VehicleState, self._on_state, queue_size=10),
+            rospy.Subscriber("/drone/telemetry/odometry", Odometry, self._on_odometry, queue_size=10),
+            rospy.Subscriber("/drone/telemetry/battery", BatteryState, self._on_battery, queue_size=10),
+        ]
         _logger.info("StateMonitor subscriptions active")
 
-    # ------------------------------------------------------------------
-    # Callbacks — execute on the MultiThreadedExecutor thread
-    # ------------------------------------------------------------------
-
     def _on_state(self, msg: VehicleState) -> None:
-        """Forward the fields of ``drone_interfaces/VehicleState``."""
         self._bridge.update_state(
             connected=msg.connected,
             armed=msg.armed,
@@ -66,7 +50,6 @@ class StateMonitor:
         )
 
     def _on_odometry(self, msg: Odometry) -> None:
-        """Capture ENU position for optional display."""
         self._bridge.update_state(
             position_x=msg.pose.pose.position.x,
             position_y=msg.pose.pose.position.y,
@@ -74,7 +57,6 @@ class StateMonitor:
         )
 
     def _on_battery(self, msg: BatteryState) -> None:
-        """Capture battery voltage and remaining percentage."""
         self._bridge.update_state(
             battery_voltage_v=msg.voltage,
             battery_remaining_percent=msg.percentage * 100.0,

@@ -1,5 +1,7 @@
 """Coordinate conversions at the MAVSDK/ROS boundary."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 import math
 
@@ -29,7 +31,7 @@ def ros_odom_to_mavsdk_body(
     yaw = math.radians(yaw_ned_deg)
     down = -up
     forward = north * math.cos(yaw) + east * math.sin(yaw)
-    right = north * math.sin(yaw) - east * math.cos(yaw)
+    right = east * math.cos(yaw) - north * math.sin(yaw)
     return BodyVelocity(
         forward_m_s=forward,
         right_m_s=right,

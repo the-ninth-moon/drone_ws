@@ -1,16 +1,10 @@
 <?xml version="1.0"?>
-<package format="3">
+<package format="2">
   <name>drone_bringup</name>
   <version>0.1.0</version>
-  <description>Launch and configuration files for the PX4 companion controller.</description>
+  <description>Launch files and SITL/hardware parameters for drone_px4_node.</description>
   <maintainer email="developer@example.com">drone_ws</maintainer>
   <license>MIT</license>
-  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>catkin</buildtool_depend>
   <exec_depend>drone_px4_node</exec_depend>
-  <exec_depend>launch</exec_depend>
-  <exec_depend>launch_ros</exec_depend>
-  <exec_depend>yaml_cpp_vendor</exec_depend>
-  <export>
-    <build_type>ament_cmake</build_type>
-  </export>
 </package>

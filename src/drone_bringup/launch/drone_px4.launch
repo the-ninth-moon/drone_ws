@@ -1,0 +1,9 @@
+<launch>
+  <arg name="config" default="$(find drone_bringup)/config/sitl.yaml" />
+  <arg name="connection_uri" default="" />
+
+  <node pkg="drone_px4_node" type="drone_px4_node" name="drone_px4_node" output="screen">
+    <rosparam file="$(arg config)" command="load" />
+    <param name="connection_uri" value="$(arg connection_uri)" if="$(eval connection_uri != '')" />
+  </node>
+</launch>

@@ -1,13 +1,26 @@
-cmake_minimum_required(VERSION 3.8)
+cmake_minimum_required(VERSION 3.0.2)
 project(drone_interfaces)
 
-find_package(ament_cmake REQUIRED)
-find_package(rosidl_default_generators REQUIRED)
-
-rosidl_generate_interfaces(${PROJECT_NAME}
-  "msg/VehicleState.msg"
-  "srv/Takeoff.srv"
+find_package(catkin REQUIRED COMPONENTS
+  message_generation
+  std_msgs
 )
 
-ament_export_dependencies(rosidl_default_runtime)
-ament_package()
+add_message_files(
+  FILES
+  VehicleState.msg
+)
+
+add_service_files(
+  FILES
+  Takeoff.srv
+)
+
+generate_messages(
+  DEPENDENCIES
+  std_msgs
+)
+
+catkin_package(
+  CATKIN_DEPENDS message_runtime std_msgs
+)

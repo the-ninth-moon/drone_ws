@@ -20,10 +20,8 @@ LOG_DIR="${LOG_DIR:-/tmp/drone_px4}"
 mkdir -p "${LOG_DIR}"
 export ROS_LOG_DIR="${ROS_LOG_DIR:-${LOG_DIR}/ros}"
 mkdir -p "${ROS_LOG_DIR}"
-export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
-
-source /opt/ros/humble/setup.bash
-source "${ROOT_DIR}/install/setup.bash"
+source /opt/ros/noetic/setup.bash
+source "${ROOT_DIR}/devel/setup.bash"
 set -u
 
 cleanup() {

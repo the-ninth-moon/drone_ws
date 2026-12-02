@@ -1,23 +1,19 @@
-"""ROS 2 facade for the PX4 MAVSDK connection."""
+"""ROS 1 facade for the PX4 MAVSDK connection."""
 
 from __future__ import annotations
 
-import math
 import threading
 from concurrent.futures import TimeoutError
 from dataclasses import dataclass
 
-import rclpy
+import rospy
 from geometry_msgs.msg import TwistStamped
 from nav_msgs.msg import Odometry
-from rclpy.node import Node
-from rclpy.executors import ExternalShutdownException
-from rclpy._rclpy_pybind11 import RCLError
 from sensor_msgs.msg import BatteryState, Imu, NavSatFix, NavSatStatus
-from std_srvs.srv import SetBool, Trigger
+from std_srvs.srv import SetBool, SetBoolResponse, Trigger, TriggerResponse
 
 from drone_interfaces.msg import VehicleState
-from drone_interfaces.srv import Takeoff
+from drone_interfaces.srv import Takeoff, TakeoffResponse
 from mavsdk import telemetry
 
 from .command_store import CommandStore
@@ -33,6 +29,7 @@ class Snapshot:
     armed: bool = False
     in_air: bool = False
     landed: bool = True
+    flight_phase: str = ""
     offboard: bool = False
     flight_mode: str = "UNKNOWN"
     position: object | None = None
@@ -45,22 +42,15 @@ class Snapshot:
     health: object | None = None
 
 
-class DronePx4Node(Node):
+class DronePx4Node:
     def __init__(self) -> None:
-        super().__init__("drone_px4_node")
-        self.declare_parameter("connection_uri", "udpin://0.0.0.0:14540")
-        self.declare_parameter("command_timeout_s", 0.3)
-        self.declare_parameter("max_speed_m_s", 3.0)
-        self.declare_parameter("max_yaw_rate_rad_s", 1.5)
-        self.declare_parameter("simulation", False)
-        self.declare_parameter("sitl_takeoff_altitude_acceptance_m", 0.0)
-        uri = self.get_parameter("connection_uri").get_parameter_value().string_value
-        timeout = self.get_parameter("command_timeout_s").value
-        max_speed = self.get_parameter("max_speed_m_s").value
-        max_yaw = self.get_parameter("max_yaw_rate_rad_s").value
-        self._simulation = self.get_parameter("simulation").get_parameter_value().bool_value
+        uri = str(rospy.get_param("~connection_uri", "udpin://0.0.0.0:14540"))
+        timeout = float(rospy.get_param("~command_timeout_s", 0.3))
+        max_speed = float(rospy.get_param("~max_speed_m_s", 3.0))
+        max_yaw = float(rospy.get_param("~max_yaw_rate_rad_s", 1.5))
+        self._simulation = bool(rospy.get_param("~simulation", False))
         self._sitl_takeoff_altitude_acceptance_m = float(
-            self.get_parameter("sitl_takeoff_altitude_acceptance_m").value
+            rospy.get_param("~sitl_takeoff_altitude_acceptance_m", 0.0)
         )
         if not 0.0 <= self._sitl_takeoff_altitude_acceptance_m <= 1.0:
             raise ValueError("sitl_takeoff_altitude_acceptance_m must be within [0, 1]")
@@ -71,22 +61,23 @@ class DronePx4Node(Node):
         self._connection = MavsdkConnection(uri, self._on_telemetry, self._on_connection)
         self._offboard = None
         self._shutting_down = False
+        self._destroyed = False
 
-        self.state_pub = self.create_publisher(VehicleState, "/drone/state", 10)
-        self.odom_pub = self.create_publisher(Odometry, "/drone/telemetry/odometry", 10)
-        self.imu_pub = self.create_publisher(Imu, "/drone/telemetry/imu", 10)
-        self.gps_pub = self.create_publisher(NavSatFix, "/drone/telemetry/gps/fix", 10)
-        self.battery_pub = self.create_publisher(BatteryState, "/drone/telemetry/battery", 10)
-        self.cmd_sub = self.create_subscription(TwistStamped, "/drone/cmd_vel", self._on_cmd_vel, 10)
-        self.arm_srv = self.create_service(SetBool, "/drone/control/arm", self._arm)
-        self.takeoff_srv = self.create_service(Takeoff, "/drone/control/takeoff", self._takeoff)
-        self.land_srv = self.create_service(Trigger, "/drone/control/land", self._land)
-        self.offboard_srv = self.create_service(SetBool, "/drone/control/offboard", self._offboard_control)
-        self.reboot_srv = self.create_service(Trigger, "/drone/control/reboot", self._reboot)
-        self.create_timer(0.05, self._publish_state)
-        self.create_timer(0.1, self._publish_telemetry)
+        self.state_pub = rospy.Publisher("/drone/state", VehicleState, queue_size=10)
+        self.odom_pub = rospy.Publisher("/drone/telemetry/odometry", Odometry, queue_size=10)
+        self.imu_pub = rospy.Publisher("/drone/telemetry/imu", Imu, queue_size=10)
+        self.gps_pub = rospy.Publisher("/drone/telemetry/gps/fix", NavSatFix, queue_size=10)
+        self.battery_pub = rospy.Publisher("/drone/telemetry/battery", BatteryState, queue_size=10)
+        self.cmd_sub = rospy.Subscriber("/drone/cmd_vel", TwistStamped, self._on_cmd_vel, queue_size=10)
+        self.arm_srv = rospy.Service("/drone/control/arm", SetBool, self._arm)
+        self.takeoff_srv = rospy.Service("/drone/control/takeoff", Takeoff, self._takeoff)
+        self.land_srv = rospy.Service("/drone/control/land", Trigger, self._land)
+        self.offboard_srv = rospy.Service("/drone/control/offboard", SetBool, self._offboard_control)
+        self.reboot_srv = rospy.Service("/drone/control/reboot", Trigger, self._reboot)
+        self._state_timer = rospy.Timer(rospy.Duration(0.05), self._publish_state)
+        self._telemetry_timer = rospy.Timer(rospy.Duration(0.1), self._publish_telemetry)
 
-        self.get_logger().info(f"connecting to PX4 MAVLink via MAVSDK: {uri}")
+        rospy.loginfo("connecting to PX4 MAVLink via MAVSDK: %s", uri)
         self._connection.start()
 
     def _on_connection(self, connected: bool, status: str) -> None:
@@ -96,26 +87,33 @@ class DronePx4Node(Node):
             self._snapshot.connected = connected
             self._snapshot.connection_status = status
         if connected:
-            self.get_logger().info(status)
+            rospy.loginfo("%s", status)
             if self._connection.system and self._offboard is None:
                 self._offboard = OffboardStream(self._connection.system, self._commands, self._get_yaw)
         else:
             # The MAVSDK System is replaced after a reconnect; discard the
             # old Offboard wrapper so the next connection gets a fresh one.
             self._offboard = None
-            self.get_logger().warning(status)
+            rospy.logwarn("%s", status)
 
     def _on_telemetry(self, name: str, value: object) -> None:
         if name == "status_text":
-            self.get_logger().info(f"PX4: {value.text}")
+            rospy.loginfo("PX4: %s", value.text)
             return
         with self._lock:
             if name == "armed":
                 self._snapshot.armed = bool(value)
             elif name == "in_air":
                 self._snapshot.in_air = bool(value)
-                self._snapshot.landed = not bool(value)
+                if self._snapshot.flight_phase not in ("taking_off", "landing"):
+                    self._snapshot.landed = not bool(value)
             elif name == "landed_state":
+                self._snapshot.flight_phase = {
+                    telemetry.LandedState.ON_GROUND: "ground",
+                    telemetry.LandedState.TAKING_OFF: "taking_off",
+                    telemetry.LandedState.IN_AIR: "airborne",
+                    telemetry.LandedState.LANDING: "landing",
+                }.get(value, "")
                 self._snapshot.landed = value == telemetry.LandedState.ON_GROUND
                 self._snapshot.in_air = value == telemetry.LandedState.IN_AIR
             elif name == "flight_mode":
@@ -144,7 +142,7 @@ class DronePx4Node(Node):
             frame,
         )
         if not accepted:
-            self.get_logger().warning(f"ignored cmd_vel: {reason}")
+            rospy.logwarn("ignored cmd_vel: %s", reason)
 
     def _result(self, future, timeout: float = 5.0):
         if future is None:
@@ -157,22 +155,23 @@ class DronePx4Node(Node):
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)
 
-    def _arm(self, request, response):
-        if not self._snapshot.connected:
-            response.success = False
-            response.message = "PX4 is not connected"
-            return response
-        if request.data:
+    def _arm(self, request):
+        with self._lock:
+            connected = self._snapshot.connected
             health = self._snapshot.health
+        if not connected:
+            return SetBoolResponse(success=False, message="PX4 is not connected")
+        if request.data:
             if health is not None and not health.is_armable:
-                response.success = False
-                response.message = "PX4 not ready to arm: " + self._arm_blockers(health)
-                return response
+                return SetBoolResponse(
+                    success=False,
+                    message="PX4 not ready to arm: " + self._arm_blockers(health),
+                )
             future = self._connection.submit(self._connection.system.action.arm())
         else:
             future = self._connection.submit(self._connection.system.action.disarm())
-        response.success, response.message = self._result(future)
-        return response
+        success, message = self._result(future)
+        return SetBoolResponse(success=success, message=message)
 
     @staticmethod
     def _arm_blockers(health) -> str:
@@ -191,29 +190,17 @@ class DronePx4Node(Node):
             checks.append("home position")
         return ", ".join(checks) if checks else "preflight checks failed (check RC/safety switch)"
 
-    def _takeoff(self, request, response):
-        if not self._snapshot.connected:
-            response.accepted = False
-            response.message = "PX4 is not connected"
-            return response
+    def _takeoff(self, request):
+        with self._lock:
+            connected = self._snapshot.connected
+        if not connected:
+            return TakeoffResponse(accepted=False, message="PX4 is not connected")
         altitude = max(0.5, min(20.0, float(request.altitude_m)))
         coroutine = self._takeoff_async(altitude)
         success, message = self._result(self._connection.submit(coroutine), timeout=8.0)
-        response.accepted, response.message = success, message
-        return response
+        return TakeoffResponse(accepted=success, message=message)
 
     async def _takeoff_async(self, altitude: float):
-        # Arming is a separate, explicit operator action.  In particular,
-        # never hide an arm attempt inside takeoff: the UDP V1 controller
-        # must be able to distinguish an accepted arm from a rejected takeoff.
-        # PX4/MAVSDK may reject this request when the vehicle is still locked.
-        # PX4's NAV_MC_ALT_RAD default is 0.8 m.  With that value an Auto
-        # Takeoff request for 2 m can legitimately complete around 1.2 m,
-        # which is incompatible with the V1 readiness contract (the target
-        # must actually be reached before velocity control is enabled).
-        # This is deliberately a SITL-only commissioning setting: real
-        # aircraft retain their flight-controller parameters and must be
-        # verified during hardware acceptance instead.
         if self._simulation and self._sitl_takeoff_altitude_acceptance_m > 0.0:
             await self._connection.system.param.set_param_float(
                 "NAV_MC_ALT_RAD", self._sitl_takeoff_altitude_acceptance_m
@@ -221,48 +208,50 @@ class DronePx4Node(Node):
         await self._connection.system.action.set_takeoff_altitude(altitude)
         await self._connection.system.action.takeoff()
 
-    def _land(self, _request, response):
+    def _land(self, _request):
         self._commands.clear()
         future = self._connection.submit(self._land_async())
-        response.success, response.message = self._result(future, timeout=8.0)
-        return response
+        success, message = self._result(future, timeout=8.0)
+        return TriggerResponse(success=success, message=message)
 
     async def _land_async(self):
         if self._offboard:
             await self._offboard.stop()
         await self._connection.system.action.land()
 
-    def _offboard_control(self, request, response):
-        if not self._snapshot.connected or self._offboard is None:
-            response.success = False
-            response.message = "PX4 is not connected"
-            return response
+    def _offboard_control(self, request):
+        with self._lock:
+            connected = self._snapshot.connected
+        if not connected or self._offboard is None:
+            return SetBoolResponse(success=False, message="PX4 is not connected")
         future = self._connection.submit(self._offboard.start() if request.data else self._offboard.stop())
-        response.success, response.message = self._result(future, timeout=5.0)
-        return response
+        success, message = self._result(future, timeout=5.0)
+        return SetBoolResponse(success=success, message=message)
 
-    def _reboot(self, _request, response):
+    def _reboot(self, _request):
         if self._simulation:
-            response.success = False
-            response.message = (
-                "flight controller reboot is not supported in simulation (SITL)"
+            return TriggerResponse(
+                success=False,
+                message="flight controller reboot is not supported in simulation (SITL)",
             )
-            return response
-        if not self._snapshot.connected or self._connection.system is None:
-            response.success = False
-            response.message = "PX4 is not connected"
-            return response
-        if self._snapshot.in_air or self._snapshot.armed:
-            response.success = False
-            response.message = "refusing to reboot while armed or airborne; disarm first"
-            return response
+        with self._lock:
+            connected = self._snapshot.connected
+            in_air = self._snapshot.in_air
+            armed = self._snapshot.armed
+        if not connected or self._connection.system is None:
+            return TriggerResponse(success=False, message="PX4 is not connected")
+        if in_air or armed:
+            return TriggerResponse(
+                success=False,
+                message="refusing to reboot while armed or airborne; disarm first",
+            )
         self._commands.clear()
         future = self._connection.submit(self._connection.system.action.reboot())
-        response.success, response.message = self._result(future, timeout=5.0)
-        return response
+        success, message = self._result(future, timeout=5.0)
+        return TriggerResponse(success=success, message=message)
 
-    def _publish_state(self) -> None:
-        if not rclpy.ok():
+    def _publish_state(self, _event=None) -> None:
+        if rospy.is_shutdown():
             return
         with self._lock:
             snapshot = Snapshot(**self._snapshot.__dict__)
@@ -271,10 +260,8 @@ class DronePx4Node(Node):
         message.armed = snapshot.armed
         message.in_air = snapshot.in_air
         message.landed = snapshot.landed
+        message.flight_phase = snapshot.flight_phase
         message.offboard = snapshot.offboard
-        # MAVSDK does not currently provide a failsafe stream in this node.
-        # Keep the legacy bool for ROS compatibility, but make its validity
-        # explicit so the V1 UDP adapter emits null rather than a fake false.
         message.failsafe = False
         message.failsafe_known = False
         health = snapshot.health
@@ -288,12 +275,12 @@ class DronePx4Node(Node):
         message.relative_altitude_m = float(snapshot.position.relative_altitude_m) if snapshot.position else 0.0
         self.state_pub.publish(message)
 
-    def _publish_telemetry(self) -> None:
-        if not rclpy.ok():
+    def _publish_telemetry(self, _event=None) -> None:
+        if rospy.is_shutdown():
             return
         with self._lock:
             snapshot = Snapshot(**self._snapshot.__dict__)
-        stamp = self.get_clock().now().to_msg()
+        stamp = rospy.Time.now()
         if snapshot.position_velocity_ned:
             pv = snapshot.position_velocity_ned
             odom = Odometry()
@@ -343,22 +330,29 @@ class DronePx4Node(Node):
             battery.percentage = snapshot.battery.remaining_percent / 100.0
             self.battery_pub.publish(battery)
 
-    def destroy_node(self):
+    def destroy_node(self) -> None:
+        if self._destroyed:
+            return
+        self._destroyed = True
         self._shutting_down = True
+        for timer in (self._state_timer, self._telemetry_timer):
+            try:
+                timer.shutdown()
+            except Exception:
+                pass
         if self._offboard:
             self._result(self._connection.submit(self._offboard.stop()), timeout=2.0)
         self._connection.stop()
-        super().destroy_node()
 
 
-def main(args=None) -> None:
-    rclpy.init(args=args)
+def main(args=None) -> int:
+    rospy.init_node("drone_px4_node")
     node = DronePx4Node()
+    rospy.on_shutdown(node.destroy_node)
     try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException, RCLError):
+        rospy.spin()
+    except (KeyboardInterrupt, rospy.ROSInterruptException):
         pass
     finally:
         node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    return 0

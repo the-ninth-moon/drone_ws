@@ -27,9 +27,9 @@ class FlightCommands:
 
     def arm(self, enabled: bool = True) -> tuple[bool, str]:
         """Arm (unlock) or disarm (lock) the motors."""
-        from std_srvs.srv import SetBool
+        from std_srvs.srv import SetBool, SetBoolRequest
 
-        request = SetBool.Request()
+        request = SetBoolRequest()
         request.data = enabled
         ok, msg = self._bridge.call_service(
             SetBool, "/drone/control/arm", request
@@ -39,9 +39,9 @@ class FlightCommands:
 
     def takeoff(self, altitude_m: float = 2.0) -> tuple[bool, str]:
         """Request a takeoff to a relative altitude (metres)."""
-        from drone_interfaces.srv import Takeoff
+        from drone_interfaces.srv import Takeoff, TakeoffRequest
 
-        request = Takeoff.Request()
+        request = TakeoffRequest()
         request.altitude_m = float(max(0.5, min(20.0, altitude_m)))
         ok, msg = self._bridge.call_service(
             Takeoff, "/drone/control/takeoff", request, timeout=15.0
@@ -51,20 +51,20 @@ class FlightCommands:
 
     def land(self) -> tuple[bool, str]:
         """Stop velocity streaming and command an immediate landing."""
-        from std_srvs.srv import Trigger
+        from std_srvs.srv import Trigger, TriggerRequest
 
         self._bridge.stop_velocity()
         ok, msg = self._bridge.call_service(
-            Trigger, "/drone/control/land", Trigger.Request(), timeout=15.0
+            Trigger, "/drone/control/land", TriggerRequest(), timeout=15.0
         )
         _logger.info("land() -> %s / %s", ok, msg)
         return ok, msg
 
     def set_offboard(self, enabled: bool = True) -> tuple[bool, str]:
         """Switch the vehicle into or out of Offboard mode."""
-        from std_srvs.srv import SetBool
+        from std_srvs.srv import SetBool, SetBoolRequest
 
-        request = SetBool.Request()
+        request = SetBoolRequest()
         request.data = enabled
         ok, msg = self._bridge.call_service(
             SetBool, "/drone/control/offboard", request, timeout=5.0
@@ -78,7 +78,7 @@ class FlightCommands:
         Only permitted while disarmed on the ground; the node rejects the
         request otherwise.
         """
-        from std_srvs.srv import Trigger
+        from std_srvs.srv import Trigger, TriggerRequest
 
         state = self._bridge.get_state()
         if not state.connected:
@@ -87,7 +87,7 @@ class FlightCommands:
             return False, "disarm and land before rebooting the flight controller"
         self._bridge.stop_velocity()
         ok, msg = self._bridge.call_service(
-            Trigger, "/drone/control/reboot", Trigger.Request(), timeout=5.0
+            Trigger, "/drone/control/reboot", TriggerRequest(), timeout=5.0
         )
         _logger.info("reboot() -> %s / %s", ok, msg)
         return ok, msg

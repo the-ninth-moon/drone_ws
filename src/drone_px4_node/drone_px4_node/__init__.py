@@ -1,1 +1,1 @@
-"""PX4 MAVSDK ROS 2 node."""
+"""PX4 MAVSDK ROS 1 node."""
